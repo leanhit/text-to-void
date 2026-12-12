@@ -1,0 +1,181 @@
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const { MsEdgeTTS, OUTPUT_FORMAT } = require('msedge-tts');
+
+const PORT = 3000;
+const FORMAT = OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3;
+
+// Tách văn bản thành các đoạn nhỏ tại ranh giới câu
+function splitText(text, maxLen = 1800) {
+  const chunks = [];
+  let rest = text.trim();
+  while (rest.length > maxLen) {
+    let cut = rest.lastIndexOf('.', maxLen);
+    if (cut < maxLen * 0.5) cut = rest.lastIndexOf('!', maxLen);
+    if (cut < maxLen * 0.5) cut = rest.lastIndexOf('?', maxLen);
+    if (cut < maxLen * 0.5) cut = rest.lastIndexOf('\n', maxLen);
+    if (cut < 50) cut = maxLen;
+    chunks.push(rest.slice(0, cut + 1));
+    rest = rest.slice(cut + 1).trim();
+  }
+  if (rest) chunks.push(rest);
+  return chunks;
+}
+
+function synthChunk(tts, text, prosody) {
+  return new Promise((resolve, reject) => {
+    const { audioStream } = tts.toStream(text, prosody);
+    const parts = [];
+    audioStream.on('data', c => parts.push(c));
+    audioStream.on('end', () => resolve(Buffer.concat(parts)));
+    audioStream.on('error', reject);
+  });
+}
+
+// Kết nối Edge TTS dùng lại, cache theo từng giọng — bắt tay WS rất chậm
+// nên mỗi giọng chỉ tạo kết nối 1 lần rồi tái sử dụng
+const edgeMap = new Map(); // voice -> MsEdgeTTS
+
+async function getEdge(voice) {
+  const v = voice || 'vi-VN-HoaiMyNeural';
+  if (edgeMap.has(v)) return edgeMap.get(v);
+  const t = new MsEdgeTTS({ synthesisTimeoutMs: 120000 });
+  await t.setMetadata(v, FORMAT);
+  edgeMap.set(v, t);
+  return t;
+}
+
+async function dropEdge(voice) {
+  const v = voice || 'vi-VN-HoaiMyNeural';
+  const t = edgeMap.get(v);
+  edgeMap.delete(v);
+  if (t) { try { await t.close(); } catch {} }
+}
+
+async function synthChunkEdge(chunk, voice, prosody) {
+  let lastErr = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const t = await getEdge(voice);
+      return await synthChunk(t, chunk, prosody);
+    } catch (e) {
+      lastErr = e;
+      console.log('Edge chunk failed (attempt ' + (attempt + 1) + '):', e.message);
+      await dropEdge(voice); // buộc tạo lại kết nối ở lần thử sau
+    }
+  }
+  throw lastErr;
+}
+
+// Dự phòng: Google Translate TTS (giới hạn ~200 ký tự/request)
+async function synthGoogle(text, lang = 'vi') {
+  const parts = [];
+  for (const c of splitText(text, 190)) {
+    const url = 'https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=' + encodeURIComponent(lang) + '&q=' + encodeURIComponent(c);
+    const r = await fetch(url, {
+      headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' },
+    });
+    if (!r.ok) throw new Error('Google TTS HTTP ' + r.status);
+    parts.push(Buffer.from(await r.arrayBuffer()));
+    await new Promise(r2 => setTimeout(r2, 80));
+  }
+  return Buffer.concat(parts);
+}
+
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, `http://localhost:${PORT}`);
+
+  if (req.method === 'GET' && url.pathname === '/') {
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    fs.createReadStream(path.join(__dirname, 'index.html')).pipe(res);
+    return;
+  }
+
+  if (req.method === 'GET' && url.pathname === '/voices') {
+    try {
+      const voices = await fetch('https://speech.platform.bing.com/consumer/speech/synthesize/readaloud/voices/list?trustedclienttoken=6A5AA1D4EAFF4E9FB37E23D68491D6F4')
+        .then(r => r.json());
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify(voices));
+    } catch (e) {
+      res.writeHead(500, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: e.message }));
+    }
+    return;
+  }
+
+  if (req.method === 'POST' && url.pathname === '/tts') {
+    let body = '';
+    req.on('data', c => body += c);
+    req.on('end', async () => {
+      try {
+        const { text, voice, lang, rate, pitch, volume } = JSON.parse(body || '{}');
+        console.log('TTS request:', (text || '').length, 'chars | voice:', voice, '| lang:', lang);
+        if (!text || !text.trim()) {
+          res.writeHead(400); res.end('missing text'); return;
+        }
+        const prosody = {
+          rate: rate !== undefined ? String(rate) : '+0%',
+          pitch: pitch !== undefined ? String(pitch) : '+0Hz',
+          volume: volume !== undefined ? String(volume) : '+0%',
+        };
+        // Không chỉ định giọng -> tự chọn giọng đầu tiên theo ngôn ngữ
+        let resolvedVoice = voice;
+        if (!resolvedVoice) {
+          try {
+            const t = new MsEdgeTTS();
+            const vs = await t.getVoices();
+            const prefix = (lang || 'vi').toLowerCase();
+            const m = vs.find(x => x.Locale && x.Locale.toLowerCase().startsWith(prefix)) || vs[0];
+            resolvedVoice = m ? m.ShortName : 'vi-VN-HoaiMyNeural';
+          } catch { resolvedVoice = 'vi-VN-HoaiMyNeural'; }
+        }
+        const chunks = splitText(text);
+        const buffers = [];
+        let edgeFailed = false;
+        for (const c of chunks) {
+          try {
+            buffers.push(await synthChunkEdge(c, resolvedVoice, prosody));
+          } catch (e) {
+            console.log('Edge failed, redo whole file with Google TTS for consistent voice');
+            edgeFailed = true;
+            break;
+          }
+          console.log('Progress:', buffers.length + '/' + chunks.length);
+        }
+        let audio;
+        if (edgeFailed) {
+          audio = await synthGoogle(text, lang || 'vi');
+        } else {
+          audio = Buffer.concat(buffers);
+        }
+        console.log('TTS done:', audio.length, 'bytes, engine:', edgeFailed ? 'google' : 'edge');
+        res.writeHead(200, {
+          'Content-Type': 'audio/mpeg',
+          'Content-Length': audio.length,
+          'Access-Control-Allow-Origin': '*',
+        });
+        res.end(audio);
+      } catch (e) {
+        console.log('TTS error:', e.message);
+        res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('TTS error: ' + e.message);
+      }
+    });
+    return;
+  }
+
+  res.writeHead(404); res.end('not found');
+});
+
+server.listen(PORT, () => {
+  console.log(`Dang chay: http://localhost:${PORT}`);
+  // Khởi tạo sẵn kết nối cho 2 giọng Việt phổ biến
+  (async () => {
+    for (const v of ['vi-VN-HoaiMyNeural', 'vi-VN-NamMinhNeural']) {
+      try { await getEdge(v); console.log('Edge ready:', v); }
+      catch (e) { console.log('Edge warmup failed:', v, e.message); }
+    }
+  })();
+});
