@@ -1,0 +1,487 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Đọc Text Tiếng Việt</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: "Segoe UI", Arial, sans-serif;
+    background: #1e1e2e; color: #cdd6f4;
+    min-height: 100vh; display: flex; justify-content: center;
+    padding: 24px;
+  }
+  .app { width: 100%; max-width: 720px; }
+  h1 { font-size: 1.5rem; margin-bottom: 16px; color: #89b4fa; }
+  textarea {
+    width: 100%; height: 280px; resize: vertical;
+    background: #313244; color: #cdd6f4;
+    border: 1px solid #45475a; border-radius: 8px;
+    padding: 12px; font-size: 15px; line-height: 1.5;
+  }
+  textarea:focus { outline: none; border-color: #89b4fa; }
+  .controls {
+    display: flex; flex-wrap: wrap; gap: 12px; align-items: center;
+    margin: 16px 0;
+  }
+  select, button {
+    background: #313244; color: #cdd6f4;
+    border: 1px solid #45475a; border-radius: 8px;
+    padding: 8px 14px; font-size: 14px; cursor: pointer;
+  }
+  select:focus, button:hover { border-color: #89b4fa; }
+  button.primary { background: #89b4fa; color: #1e1e2e; font-weight: 600; border: none; }
+  button.primary:hover { background: #b4befe; }
+  button.danger { border-color: #f38ba8; color: #f38ba8; }
+  button.danger:hover { background: #f38ba8; color: #1e1e2e; }
+  button.nav { padding: 8px 12px; }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+  label { font-size: 13px; color: #a6adc8; display: flex; flex-direction: column; gap: 4px; }
+  input[type=range] { width: 110px; }
+  .hint { font-size: 12px; color: #6c7086; margin-top: 8px; }
+  #status { font-size: 13px; color: #a6adc8; }
+  #fileList {
+    margin-top: 8px; max-height: 180px; overflow-y: auto;
+    border: 1px solid #45475a; border-radius: 8px;
+    background: #181825;
+  }
+  #fileList:empty { display: none; }
+  .file-item {
+    padding: 8px 12px; font-size: 14px; cursor: pointer;
+    border-bottom: 1px solid #313244;
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  .file-item:hover { background: #313244; }
+  .file-item.active { background: #313244; color: #89b4fa; border-left: 3px solid #89b4fa; }
+  .file-item .fname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .file-item .fsize { color: #6c7086; font-size: 12px; margin-left: 8px; white-space: nowrap; }
+  .file-item .fdur { color: #6c7086; font-size: 12px; margin-left: 8px; white-space: nowrap; }
+</style>
+</head>
+<body>
+<div class="app">
+  <h1>Đọc Text Tiếng Việt</h1>
+  <div id="fileList"></div>
+
+  <div class="controls">
+    <label>Ngôn ngữ
+      <select id="lang">
+        <option value="vi">Tiếng Việt</option>
+        <option value="en">English</option>
+        <option value="zh-CN"> (Trung)</option>
+        <option value="ja"> (Nhật)</option>
+        <option value="ko">한국어 (Hàn)</option>
+        <option value="fr">Français</option>
+        <option value="de">Deutsch</option>
+        <option value="es">Español</option>
+        <option value="ru"> (Nga)</option>
+        <option value="th">ไทย</option>
+      </select>
+    </label>
+    <label>Giọng đọc
+      <select id="voice"></select>
+    </label>
+  </div>
+
+  <div class="controls">
+    <label><span style="white-space:nowrap">Tốc độ <span id="rateVal">1.0</span>x</span>
+      <input type="range" id="rate" min="0.5" max="2" step="0.1" value="1">
+    </label>
+    <label>Âm lượng
+      <input type="range" id="volume" min="0" max="1" step="0.05" value="1">
+    </label>
+  </div>
+
+  <div class="controls">
+    <button class="nav" id="prevBtn" title="File trước">⏮</button>
+    <button class="primary" id="playBtn" title="Phát">▶</button>
+    <button class="danger" id="stopBtn" title="Dừng">⏹</button>
+    <button class="nav" id="nextBtn" title="File sau">⏭</button>
+    <span id="status"></span>
+  </div>
+
+  <div class="controls" id="seekRow">
+    <span id="curTime" style="font-size:12px;color:#6c7086;min-width:36px">0:00</span>
+    <input type="range" id="seek" min="0" max="1000" value="0" style="width:320px">
+    <span id="totTime" style="font-size:12px;color:#6c7086;min-width:36px">0:00</span>
+  </div>
+
+  <div class="controls">
+    <button id="fileBtn" title="Chọn file .txt (có thể chọn nhiều)">📂</button>
+    <button id="clearBtn" title="Xóa danh sách" style="display:none">🗑</button>
+    <input type="file" id="fileInput" accept=".txt" multiple hidden>
+  </div>
+
+  <textarea id="text" placeholder="Nhập hoặc dán văn bản tiếng Việt vào đây..."></textarea>
+
+  <audio id="player" style="display:none"></audio>
+  <p class="hint">Giọng neural Microsoft Edge — cần kết nối internet. Chạy server bằng: <code>node server.js</code></p>
+</div>
+
+<script>
+const textEl = document.getElementById('text');
+const langEl = document.getElementById('lang');
+const voiceEl = document.getElementById('voice');
+const rateEl = document.getElementById('rate');
+const volumeEl = document.getElementById('volume');
+const rateVal = document.getElementById('rateVal');
+const statusEl = document.getElementById('status');
+const playBtn = document.getElementById('playBtn');
+const stopBtn = document.getElementById('stopBtn');
+const prevBtn = document.getElementById('prevBtn');
+const nextBtn = document.getElementById('nextBtn');
+const player = document.getElementById('player');
+const fileInput = document.getElementById('fileInput');
+const fileBtn = document.getElementById('fileBtn');
+const clearBtn = document.getElementById('clearBtn');
+const fileListEl = document.getElementById('fileList');
+const seekEl = document.getElementById('seek');
+const curTimeEl = document.getElementById('curTime');
+const totTimeEl = document.getElementById('totTime');
+
+// Danh sách file: {name, text, audioUrl}
+let files = [];
+let currentFile = -1;
+let currentUrl = null;
+let generating = false;
+let autoNext = true;
+
+// ---------- Playlist ----------
+function fmtSize(n) {
+  if (n < 1024) return n + ' B';
+  if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
+  return (n / 1024 / 1024).toFixed(1) + ' MB';
+}
+
+function renderList() {
+  fileListEl.innerHTML = '';
+  files.forEach((f, i) => {
+    const div = document.createElement('div');
+    div.className = 'file-item' + (i === currentFile ? ' active' : '');
+    const name = document.createElement('span');
+    name.className = 'fname';
+    name.textContent = (i + 1) + '. ' + f.name;
+    const size = document.createElement('span');
+    size.className = 'fsize';
+    size.textContent = fmtSize(f.text.length);
+    div.appendChild(name);
+    div.appendChild(size);
+    div.onclick = () => selectFile(i, true);
+    fileListEl.appendChild(div);
+  });
+  clearBtn.style.display = files.length ? '' : 'none';
+  prevBtn.disabled = currentFile <= 0;
+  nextBtn.disabled = currentFile < 0 || currentFile >= files.length - 1;
+  const cur = files[currentFile];
+  if (cur) {
+    statusEl.textContent = 'File ' + (currentFile + 1) + '/' + files.length + ': ' + cur.name;
+  }
+}
+
+// ---------- Nhớ vị trí đang đọc ----------
+const posKey = i => 'ttsPos:' + files[i].name;
+function savePos() {
+  if (currentFile < 0 || !player.src || !player.duration) return;
+  try { localStorage.setItem(posKey(currentFile), String(player.currentTime)); } catch {}
+}
+function getPos(i) {
+  try { return parseFloat(localStorage.getItem(posKey(i))) || 0; } catch { return 0; }
+}
+function clearPos(i) {
+  try { localStorage.removeItem(posKey(i)); } catch {}
+}
+// Tua đến vị trí đã lưu (nếu có) sau khi audio sẵn sàng
+function seekToSaved() {
+  const i = currentFile;
+  if (i < 0) return;
+  const t = getPos(i);
+  if (t <= 3) return;
+  const apply = () => {
+    if (player.duration && t < player.duration - 2) player.currentTime = t;
+    else clearPos(i);
+  };
+  if (player.readyState >= 1) apply();
+  else player.addEventListener('loadedmetadata', apply, { once: true });
+}
+// Lưu định kỳ 5s/lần + cập nhật thanh tiến trình
+let lastSave = 0;
+function fmtTime(s) {
+  if (!isFinite(s) || s < 0) s = 0;
+  const m = Math.floor(s / 60), sec = Math.floor(s % 60);
+  return m + ':' + String(sec).padStart(2, '0');
+}
+player.addEventListener('timeupdate', () => {
+  const now = Date.now();
+  if (now - lastSave > 5000) { lastSave = now; savePos(); }
+  if (player.duration) {
+    seekEl.value = Math.round((player.currentTime / player.duration) * 1000);
+    curTimeEl.textContent = fmtTime(player.currentTime);
+    totTimeEl.textContent = fmtTime(player.duration);
+  }
+});
+player.addEventListener('loadedmetadata', () => {
+  totTimeEl.textContent = fmtTime(player.duration);
+});
+// Tua bằng thanh progress (chỉ chế độ online)
+seekEl.addEventListener('input', () => {
+  if (player.duration) player.currentTime = (seekEl.value / 1000) * player.duration;
+});
+
+function stopPlayback() {
+  savePos();
+  player.pause();
+  player.removeAttribute('src');
+  player.load();
+  currentUrl = null; // không revoke: URL có thể đang được cache trong files[].audioUrl
+  setPlayIcon(false);
+}
+
+function selectFile(i, autoplay) {
+  if (i < 0 || i >= files.length) return;
+  stopPlayback();
+  currentFile = i;
+  textEl.value = files[i].text;
+  renderList();
+  if (files[i].audioUrl) {
+    currentUrl = files[i].audioUrl;
+    player.src = currentUrl;
+    player.currentTime = 0;
+    statusEl.textContent = 'Sẵn sàng phát: ' + files[i].name;
+  }
+  if (autoplay) play();
+}
+
+prevBtn.onclick = () => selectFile(currentFile - 1, false);
+nextBtn.onclick = () => selectFile(currentFile + 1, false);
+
+clearBtn.onclick = () => {
+  stopPlayback();
+  files.forEach(f => { if (f.audioUrl) URL.revokeObjectURL(f.audioUrl); });
+  files = [];
+  currentFile = -1;
+  textEl.value = '';
+  renderList();
+  statusEl.textContent = '';
+};
+
+fileBtn.onclick = () => fileInput.click();
+fileInput.onchange = async (e) => {
+  const list = Array.from(e.target.files);
+  if (!list.length) return;
+  statusEl.textContent = 'Đang đọc ' + list.length + ' file...';
+  for (const f of list) {
+    const text = await f.text();
+    files.push({ name: f.name, text, audioUrl: null, prefetching: false });
+  }
+  fileInput.value = '';
+  if (currentFile < 0) selectFile(0, false);
+  else renderList();
+};
+
+// ---------- Giọng đọc ----------
+async function loadVoices() {
+  try {
+    const res = await fetch('/voices');
+    const voices = await res.json();
+    const lang = langEl.value;
+    const match = voices.filter(v => v.Locale && v.Locale.toLowerCase().startsWith(lang.toLowerCase()));
+    voiceEl.innerHTML = '';
+    match.forEach(v => {
+      const o = document.createElement('option');
+      o.value = v.ShortName;
+      o.textContent = (v.Gender === 'Female' ? 'Nữ' : 'Nam') + ' — ' + v.ShortName;
+      voiceEl.appendChild(o);
+    });
+    if (!match.length) voiceEl.innerHTML = '<option value="">Không có giọng cho ngôn ngữ này</option>';
+  } catch (e) {
+    voiceEl.innerHTML = '<option value="">Không tải được danh sách giọng</option>';
+  }
+}
+langEl.addEventListener('change', loadVoices);
+
+function onPlaybackEnded() {
+  setPlayIcon(false);
+  if (currentFile >= 0) clearPos(currentFile);
+  if (autoNext && currentFile >= 0 && currentFile < files.length - 1) {
+    selectFile(currentFile + 1, true);
+  } else {
+    statusEl.textContent = 'Hoàn thành.';
+  }
+}
+
+if (location.protocol === 'file:') {
+  statusEl.textContent = 'Hãy mở app qua http://localhost:3000 (chạy: node server.js)';
+  playBtn.disabled = true;
+} else {
+  loadVoices();
+}
+
+// Mở khóa autoplay: phát một audio câm ngay lần click đầu tiên trên trang
+(function () {
+  const silentWav = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA=';
+  let unlocked = false;
+  const unlock = () => {
+    if (unlocked) return;
+    unlocked = true;
+    const a = new Audio(silentWav);
+    a.volume = 0;
+    a.play().catch(() => {});
+  };
+  ['pointerdown', 'keydown', 'touchstart'].forEach(ev =>
+    document.addEventListener(ev, unlock, { once: true })
+  );
+})();
+
+const pct = (v, base) => Math.round((v - base) * 100) + '%';
+
+// Tạo trước audio cho file tiếp theo trong lúc đang phát
+function prefetchNext() {
+  const next = currentFile + 1;
+  if (next < 0 || next >= files.length) return;
+  const f = files[next];
+  if (!f || f.audioUrl || f.prefetching) return;
+  f.prefetching = true;
+  f.prefetchPromise = fetch('/tts', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      text: f.text,
+      lang: langEl.value,
+      voice: voiceEl.value || '',
+      rate: '+0%', // tốc độ chỉnh bằng playbackRate ở player
+      volume: '+0%', // âm lượng chỉnh bằng player.volume
+    }),
+  })
+    .then(r => {
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.blob();
+    })
+    .then(blob => {
+      if (files[next] && !files[next].audioUrl) {
+        files[next].audioUrl = URL.createObjectURL(blob);
+        console.log('Prefetch xong:', files[next].name);
+      }
+    })
+    .catch(e => console.log('Prefetch lỗi:', e.message))
+    .finally(() => { if (files[next]) files[next].prefetching = false; });
+  return f.prefetchPromise;
+}
+
+async function play() {
+  playBtn.title = 'Phát';
+  const text = textEl.value.trim();
+  if (!text) { statusEl.textContent = 'Hãy nhập văn bản trước.'; return; }
+
+  // Nếu file này đang được prefetch -> chờ xong rồi phát luôn, khỏi tạo lại
+  const cf = currentFile >= 0 ? files[currentFile] : null;
+  if (cf && cf.prefetchPromise && !cf.audioUrl) {
+    statusEl.textContent = 'Đang tạo giọng đọc, vui lòng đợi...';
+    try { await cf.prefetchPromise; } catch {}
+    if (cf.audioUrl && !currentUrl) {
+      currentUrl = cf.audioUrl;
+      player.src = currentUrl;
+      player.currentTime = 0;
+    }
+  }
+
+  // Đã có audio sẵn (cache hoặc vừa tạo) -> phát luôn
+  if (currentUrl && player.src && !player.ended) {
+    applyPlayback();
+    seekToSaved();
+    player.play().catch(() => {});
+    statusEl.textContent = 'Đang phát...';
+    prefetchNext();
+    return;
+  }
+
+  statusEl.textContent = 'Đang tạo giọng đọc, vui lòng đợi...';
+  generating = true;
+  playBtn.disabled = true;
+
+  try {
+    const res = await fetch('/tts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        text,
+        lang: langEl.value,
+        voice: voiceEl.value || '',
+        rate: '+0%', // tốc độ chỉnh bằng playbackRate ở player
+        volume: '+0%', // âm lượng chỉnh bằng player.volume
+      }),
+    });
+    if (!res.ok) throw new Error(await res.text());
+    const blob = await res.blob();
+    if (currentUrl) URL.revokeObjectURL(currentUrl);
+    currentUrl = URL.createObjectURL(blob);
+    if (currentFile >= 0 && files[currentFile]) {
+      files[currentFile].audioUrl = currentUrl;
+    }
+    player.src = currentUrl;
+    player.currentTime = 0;
+    applyPlayback();
+    seekToSaved();
+    try {
+      await player.play();
+      statusEl.textContent = 'Đang phát...';
+      prefetchNext();
+    } catch (pe) {
+      console.log('play() blocked:', pe.name, pe.message);
+      statusEl.textContent = 'Audio đã tạo xong nhưng trình duyệt chặn phát (' + pe.name + '). Hãy bấm lại nút Phát.';
+      playBtn.title = 'Phát lại';
+    }
+  } catch (e) {
+    statusEl.textContent = 'Lỗi: ' + e.message;
+  } finally {
+    generating = false;
+    playBtn.disabled = false;
+  }
+}
+
+player.onended = onPlaybackEnded;
+player.onerror = () => { statusEl.textContent = 'Lỗi phát audio.'; };
+
+// Nút play/pause gộp: icon tự đổi theo trạng thái phát
+function setPlayIcon(playing) {
+  playBtn.textContent = playing ? '⏸' : '▶';
+  playBtn.title = playing ? 'Tạm dừng' : 'Phát';
+}
+player.addEventListener('play', () => setPlayIcon(true));
+player.addEventListener('pause', () => setPlayIcon(false));
+player.addEventListener('ended', () => setPlayIcon(false));
+
+function isOnlinePlaying() {
+  return !!(player.src && !player.paused && !player.ended);
+}
+
+function togglePlay() {
+  if (isOnlinePlaying()) {
+    player.pause(); // event 'pause' sẽ đổi icon
+    statusEl.textContent = 'Đã tạm dừng.';
+  } else {
+    play();
+  }
+}
+playBtn.onclick = togglePlay;
+
+stopBtn.onclick = () => {
+  player.pause();
+  player.currentTime = 0;
+  statusEl.textContent = 'Đã dừng.';
+};
+
+// Tốc độ phát: dùng playbackRate + preservesPitch (không méo giọng)
+// -> hoạt động với mọi engine TTS và chỉnh được cả khi đang phát
+function applyPlayback() {
+  player.playbackRate = parseFloat(rateEl.value);
+  player.preservesPitch = true;
+  player.volume = parseFloat(volumeEl.value);
+}
+rateEl.addEventListener('input', applyPlayback);
+volumeEl.addEventListener('input', applyPlayback);
+
+rateEl.oninput = () => rateVal.textContent = rateEl.value;
+</script>
+</body>
+</html>
