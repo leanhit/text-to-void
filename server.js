@@ -3,7 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const { MsEdgeTTS, OUTPUT_FORMAT } = require('msedge-tts');
 
-const PORT = 3000;
+const PORT = process.env.PORT || 3000;
 const FORMAT = OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3;
 
 // Tách văn bản thành các đoạn nhỏ tại ranh giới câu
@@ -164,6 +164,18 @@ const server = http.createServer(async (req, res) => {
       }
     });
     return;
+  }
+
+  // Phục vụ file tĩnh (ảnh QR, v.v.) trong thư mục app
+  if (req.method === 'GET') {
+    const filePath = path.join(__dirname, decodeURIComponent(url.pathname));
+    if (filePath.startsWith(__dirname) && fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
+      const ext = path.extname(filePath).toLowerCase();
+      const types = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.gif': 'image/gif', '.webp': 'image/webp', '.svg': 'image/svg+xml' };
+      res.writeHead(200, { 'Content-Type': types[ext] || 'application/octet-stream' });
+      fs.createReadStream(filePath).pipe(res);
+      return;
+    }
   }
 
   res.writeHead(404); res.end('not found');
