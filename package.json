@@ -1,15 +1,18 @@
 {
   "name": "texttovoid",
   "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
+  "description": "Web app doc van ban thanh tieng noi (TTS)",
+  "main": "server.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "start": "node server.js"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "type": "commonjs",
+  "engines": {
+    "node": ">=18"
+  },
   "dependencies": {
     "msedge-tts": "^2.1.1"
   }
