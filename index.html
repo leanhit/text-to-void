@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Đọc Text Tiếng Việt</title>
+<title>Text to Speech</title>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body {
@@ -13,7 +13,9 @@
     padding: 24px;
   }
   .app { width: 100%; max-width: 720px; }
-  h1 { font-size: 1.5rem; margin-bottom: 16px; color: #89b4fa; }
+  .header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; gap: 12px; }
+  .header h1 { margin-bottom: 0; font-size: 1.5rem; color: #89b4fa; }
+  .header select { padding: 6px 10px; font-size: 13px; }
   textarea {
     width: 100%; height: 280px; resize: vertical;
     background: #313244; color: #cdd6f4;
@@ -41,6 +43,13 @@
   input[type=range] { width: 110px; }
   .hint { font-size: 12px; color: #6c7086; margin-top: 8px; }
   #status { font-size: 13px; color: #a6adc8; }
+  .footer {
+    margin-top: 28px; padding-top: 16px; border-top: 1px solid #45475a;
+    text-align: center; font-size: 13px; color: #6c7086;
+  }
+  .footer .qr { width: 140px; height: 140px; margin: 8px auto; display: block; background: #fff; padding: 6px; border-radius: 8px; }
+  .footer a { color: #89b4fa; }
+  .footer .hint-line { margin-top: 6px; }
   #fileList {
     margin-top: 8px; max-height: 180px; overflow-y: auto;
     border: 1px solid #45475a; border-radius: 8px;
@@ -61,11 +70,17 @@
 </head>
 <body>
 <div class="app">
-  <h1>Đọc Text Tiếng Việt</h1>
+  <div class="header">
+    <h1 data-i18n="ui.title">Trình Đọc Văn Bản</h1>
+    <select id="uiLang">
+      <option value="vi">Tiếng Việt</option>
+      <option value="en">English</option>
+    </select>
+  </div>
   <div id="fileList"></div>
 
   <div class="controls">
-    <label>Ngôn ngữ
+    <label><span data-i18n="ui.lang">Ngôn ngữ</span>
       <select id="lang">
         <option value="vi">Tiếng Việt</option>
         <option value="en">English</option>
@@ -79,25 +94,16 @@
         <option value="th">ไทย</option>
       </select>
     </label>
-    <label>Giọng đọc
+    <label><span data-i18n="ui.voice">Giọng đọc</span>
       <select id="voice"></select>
     </label>
   </div>
 
   <div class="controls">
-    <label><span style="white-space:nowrap">Tốc độ <span id="rateVal">1.0</span>x</span>
-      <input type="range" id="rate" min="0.5" max="2" step="0.1" value="1">
-    </label>
-    <label>Âm lượng
-      <input type="range" id="volume" min="0" max="1" step="0.05" value="1">
-    </label>
-  </div>
-
-  <div class="controls">
-    <button class="nav" id="prevBtn" title="File trước">⏮</button>
-    <button class="primary" id="playBtn" title="Phát">▶</button>
-    <button class="danger" id="stopBtn" title="Dừng">⏹</button>
-    <button class="nav" id="nextBtn" title="File sau">⏭</button>
+    <button class="nav" id="prevBtn" data-i18n-title="ui.prev" title="File trước">⏮</button>
+    <button class="primary" id="playBtn" data-i18n-title="ui.play" title="Phát">▶</button>
+    <button class="danger" id="stopBtn" data-i18n-title="ui.stop" title="Dừng">⏹</button>
+    <button class="nav" id="nextBtn" data-i18n-title="ui.next" title="File sau">⏭</button>
     <span id="status"></span>
   </div>
 
@@ -108,15 +114,28 @@
   </div>
 
   <div class="controls">
-    <button id="fileBtn" title="Chọn file .txt (có thể chọn nhiều)">📂</button>
-    <button id="clearBtn" title="Xóa danh sách" style="display:none">🗑</button>
+    <button id="fileBtn" data-i18n-title="ui.fileBtn" title="Chọn file .txt (có thể chọn nhiều)">📂</button>
+    <button id="clearBtn" data-i18n-title="ui.clearBtn" title="Xóa danh sách" style="display:none">🗑</button>
     <input type="file" id="fileInput" accept=".txt" multiple hidden>
+    <label><span style="white-space:nowrap"><span data-i18n="ui.rate">Tốc độ</span> <span id="rateVal">1.0</span>x</span>
+      <input type="range" id="rate" min="0.5" max="2" step="0.1" value="1">
+    </label>
+    <label><span data-i18n="ui.vol">Âm lượng</span>
+      <input type="range" id="volume" min="0" max="1" step="0.05" value="1">
+    </label>
   </div>
 
-  <textarea id="text" placeholder="Nhập hoặc dán văn bản tiếng Việt vào đây..."></textarea>
+  <textarea id="text" data-i18n-ph="ui.ph" placeholder="Nhập hoặc dán văn bản vào đây..."></textarea>
 
   <audio id="player" style="display:none"></audio>
-  <p class="hint">Giọng neural Microsoft Edge — cần kết nối internet. Chạy server bằng: <code>node server.js</code></p>
+  <p class="hint" data-i18n-html="ui.hint">Giọng neural Microsoft Edge — cần kết nối internet. Chạy server bằng: <code>node server.js</code></p>
+
+  <div class="footer">
+    <div data-i18n="ui.footerTitle">Ủng hộ tác giả</div>
+    <img class="qr" id="qrImg" alt="QR" style="display:none">
+    <a id="donateLink" href="#" target="_blank" rel="noopener" style="display:none" data-i18n="ui.donateLink">Ủng hộ ngay</a>
+    <div class="hint-line" id="donateHint" data-i18n="ui.donateHint">Quét mã QR để ủng hộ dự án</div>
+  </div>
 </div>
 
 <script>
@@ -136,6 +155,64 @@ const fileInput = document.getElementById('fileInput');
 const fileBtn = document.getElementById('fileBtn');
 const clearBtn = document.getElementById('clearBtn');
 const fileListEl = document.getElementById('fileList');
+const uiLangEl = document.getElementById('uiLang');
+
+// ---------- Đa ngôn ngữ giao diện ----------
+const I18N = {
+  vi: {
+    'ui.title': 'Trình Đọc Văn Bản',
+    'ui.lang': 'Ngôn ngữ', 'ui.voice': 'Giọng đọc', 'ui.rate': 'Tốc độ', 'ui.vol': 'Âm lượng',
+    'ui.prev': 'File trước', 'ui.play': 'Phát', 'ui.replay': 'Phát lại', 'ui.pause': 'Tạm dừng',
+    'ui.stop': 'Dừng', 'ui.next': 'File sau',
+    'ui.fileBtn': 'Chọn file .txt (có thể chọn nhiều)', 'ui.clearBtn': 'Xóa danh sách',
+    'ui.ph': 'Nhập hoặc dán văn bản vào đây...',
+    'ui.hint': 'Giọng neural Microsoft Edge — cần kết nối internet. Chạy server bằng: <code>node server.js</code>',
+    'ui.needText': 'Hãy nhập văn bản trước.',
+    'ui.generating': 'Đang tạo giọng đọc, vui lòng đợi...',
+    'ui.playing': 'Đang phát...', 'ui.paused': 'Đã tạm dừng.', 'ui.stopped': 'Đã dừng.',
+    'ui.done': 'Hoàn thành.', 'ui.error': 'Lỗi: ', 'ui.playErr': 'Lỗi phát audio.',
+    'ui.blocked': 'Audio đã tạo xong nhưng trình duyệt chặn phát. Hãy bấm lại nút Phát.',
+    'ui.ready': 'Sẵn sàng phát: ', 'ui.reading': 'Đang đọc ', 'ui.files': ' file...',
+    'ui.noVoice': 'Không có giọng cho ngôn ngữ này', 'ui.voiceLoadErr': 'Không tải được danh sách giọng',
+    'ui.fileOf': 'File ', 'ui.of': '/', 'ui.serverHint': 'Hãy mở app qua http://localhost:3000 (chạy: node server.js)',
+    'ui.footerTitle': 'Ủng hộ tác giả', 'ui.donateLink': 'Ủng hộ ngay',
+    'ui.donateHint': 'Quét mã QR để ủng hộ dự án',
+  },
+  en: {
+    'ui.title': 'Text to Speech',
+    'ui.lang': 'Language', 'ui.voice': 'Voice', 'ui.rate': 'Speed', 'ui.vol': 'Volume',
+    'ui.prev': 'Previous file', 'ui.play': 'Play', 'ui.replay': 'Play again', 'ui.pause': 'Pause',
+    'ui.stop': 'Stop', 'ui.next': 'Next file',
+    'ui.fileBtn': 'Choose .txt files (multiple allowed)', 'ui.clearBtn': 'Clear list',
+    'ui.ph': 'Type or paste text here...',
+    'ui.hint': 'Microsoft Edge neural voices — internet required. Run server with: <code>node server.js</code>',
+    'ui.needText': 'Please enter some text first.',
+    'ui.generating': 'Generating voice, please wait...',
+    'ui.playing': 'Playing...', 'ui.paused': 'Paused.', 'ui.stopped': 'Stopped.',
+    'ui.done': 'Finished.', 'ui.error': 'Error: ', 'ui.playErr': 'Playback error.',
+    'ui.blocked': 'Audio ready but browser blocked playback. Press Play again.',
+    'ui.ready': 'Ready to play: ', 'ui.reading': 'Reading ', 'ui.files': ' file(s)...',
+    'ui.noVoice': 'No voice for this language', 'ui.voiceLoadErr': 'Failed to load voice list',
+    'ui.fileOf': 'File ', 'ui.of': '/', 'ui.serverHint': 'Open the app via http://localhost:3000 (run: node server.js)',
+    'ui.footerTitle': 'Support the author', 'ui.donateLink': 'Donate now',
+    'ui.donateHint': 'Scan the QR code to support this project',
+  },
+};
+let uiLang = localStorage.getItem('uiLang') || 'vi';
+function t(k) { return (I18N[uiLang] || I18N.vi)[k] || I18N.vi[k] || k; }
+function applyI18n() {
+  document.querySelectorAll('[data-i18n]').forEach(el => el.textContent = t(el.dataset.i18n));
+  document.querySelectorAll('[data-i18n-title]').forEach(el => el.title = t(el.dataset['i18nTitle']));
+  document.querySelectorAll('[data-i18n-ph]').forEach(el => el.placeholder = t(el.dataset.i18nPh));
+  document.querySelectorAll('[data-i18n-html]').forEach(el => el.innerHTML = t(el.dataset.i18nHtml));
+  setPlayIcon(isOnlinePlaying());
+}
+uiLangEl.value = I18N[uiLang] ? uiLang : 'vi';
+uiLangEl.addEventListener('change', () => {
+  uiLang = uiLangEl.value;
+  localStorage.setItem('uiLang', uiLang);
+  applyI18n();
+});
 const seekEl = document.getElementById('seek');
 const curTimeEl = document.getElementById('curTime');
 const totTimeEl = document.getElementById('totTime');
@@ -175,7 +252,7 @@ function renderList() {
   nextBtn.disabled = currentFile < 0 || currentFile >= files.length - 1;
   const cur = files[currentFile];
   if (cur) {
-    statusEl.textContent = 'File ' + (currentFile + 1) + '/' + files.length + ': ' + cur.name;
+    statusEl.textContent = t('ui.fileOf') + (currentFile + 1) + t('ui.of') + files.length + ': ' + cur.name;
   }
 }
 
@@ -247,7 +324,7 @@ function selectFile(i, autoplay) {
     currentUrl = files[i].audioUrl;
     player.src = currentUrl;
     player.currentTime = 0;
-    statusEl.textContent = 'Sẵn sàng phát: ' + files[i].name;
+    statusEl.textContent = t('ui.ready') + files[i].name;
   }
   if (autoplay) play();
 }
@@ -269,7 +346,7 @@ fileBtn.onclick = () => fileInput.click();
 fileInput.onchange = async (e) => {
   const list = Array.from(e.target.files);
   if (!list.length) return;
-  statusEl.textContent = 'Đang đọc ' + list.length + ' file...';
+  statusEl.textContent = t('ui.reading') + list.length + t('ui.files');
   for (const f of list) {
     const text = await f.text();
     files.push({ name: f.name, text, audioUrl: null, prefetching: false });
@@ -293,9 +370,9 @@ async function loadVoices() {
       o.textContent = (v.Gender === 'Female' ? 'Nữ' : 'Nam') + ' — ' + v.ShortName;
       voiceEl.appendChild(o);
     });
-    if (!match.length) voiceEl.innerHTML = '<option value="">Không có giọng cho ngôn ngữ này</option>';
+    if (!match.length) voiceEl.innerHTML = '<option value="">' + t('ui.noVoice') + '</option>';
   } catch (e) {
-    voiceEl.innerHTML = '<option value="">Không tải được danh sách giọng</option>';
+    voiceEl.innerHTML = '<option value="">' + t('ui.voiceLoadErr') + '</option>';
   }
 }
 langEl.addEventListener('change', loadVoices);
@@ -306,12 +383,12 @@ function onPlaybackEnded() {
   if (autoNext && currentFile >= 0 && currentFile < files.length - 1) {
     selectFile(currentFile + 1, true);
   } else {
-    statusEl.textContent = 'Hoàn thành.';
+    statusEl.textContent = t('ui.done');
   }
 }
 
 if (location.protocol === 'file:') {
-  statusEl.textContent = 'Hãy mở app qua http://localhost:3000 (chạy: node server.js)';
+  statusEl.textContent = t('ui.serverHint');
   playBtn.disabled = true;
 } else {
   loadVoices();
@@ -369,14 +446,14 @@ function prefetchNext() {
 }
 
 async function play() {
-  playBtn.title = 'Phát';
+  playBtn.title = t('ui.play');
   const text = textEl.value.trim();
-  if (!text) { statusEl.textContent = 'Hãy nhập văn bản trước.'; return; }
+  if (!text) { statusEl.textContent = t('ui.needText'); return; }
 
   // Nếu file này đang được prefetch -> chờ xong rồi phát luôn, khỏi tạo lại
   const cf = currentFile >= 0 ? files[currentFile] : null;
   if (cf && cf.prefetchPromise && !cf.audioUrl) {
-    statusEl.textContent = 'Đang tạo giọng đọc, vui lòng đợi...';
+    statusEl.textContent = t('ui.generating');
     try { await cf.prefetchPromise; } catch {}
     if (cf.audioUrl && !currentUrl) {
       currentUrl = cf.audioUrl;
@@ -390,12 +467,12 @@ async function play() {
     applyPlayback();
     seekToSaved();
     player.play().catch(() => {});
-    statusEl.textContent = 'Đang phát...';
+    statusEl.textContent = t('ui.playing');
     prefetchNext();
     return;
   }
 
-  statusEl.textContent = 'Đang tạo giọng đọc, vui lòng đợi...';
+  statusEl.textContent = t('ui.generating');
   generating = true;
   playBtn.disabled = true;
 
@@ -424,15 +501,15 @@ async function play() {
     seekToSaved();
     try {
       await player.play();
-      statusEl.textContent = 'Đang phát...';
+      statusEl.textContent = t('ui.playing');
       prefetchNext();
     } catch (pe) {
       console.log('play() blocked:', pe.name, pe.message);
-      statusEl.textContent = 'Audio đã tạo xong nhưng trình duyệt chặn phát (' + pe.name + '). Hãy bấm lại nút Phát.';
-      playBtn.title = 'Phát lại';
+      statusEl.textContent = t('ui.blocked') + ' (' + pe.name + ')';
+      playBtn.title = t('ui.replay');
     }
   } catch (e) {
-    statusEl.textContent = 'Lỗi: ' + e.message;
+    statusEl.textContent = t('ui.error') + e.message;
   } finally {
     generating = false;
     playBtn.disabled = false;
@@ -440,12 +517,12 @@ async function play() {
 }
 
 player.onended = onPlaybackEnded;
-player.onerror = () => { statusEl.textContent = 'Lỗi phát audio.'; };
+player.onerror = () => { statusEl.textContent = t('ui.playErr'); };
 
 // Nút play/pause gộp: icon tự đổi theo trạng thái phát
 function setPlayIcon(playing) {
   playBtn.textContent = playing ? '⏸' : '▶';
-  playBtn.title = playing ? 'Tạm dừng' : 'Phát';
+  playBtn.title = playing ? t('ui.pause') : t('ui.play');
 }
 player.addEventListener('play', () => setPlayIcon(true));
 player.addEventListener('pause', () => setPlayIcon(false));
@@ -458,7 +535,7 @@ function isOnlinePlaying() {
 function togglePlay() {
   if (isOnlinePlaying()) {
     player.pause(); // event 'pause' sẽ đổi icon
-    statusEl.textContent = 'Đã tạm dừng.';
+    statusEl.textContent = t('ui.paused');
   } else {
     play();
   }
@@ -468,7 +545,7 @@ playBtn.onclick = togglePlay;
 stopBtn.onclick = () => {
   player.pause();
   player.currentTime = 0;
-  statusEl.textContent = 'Đã dừng.';
+  statusEl.textContent = t('ui.stopped');
 };
 
 // Tốc độ phát: dùng playbackRate + preservesPitch (không méo giọng)
@@ -482,6 +559,31 @@ rateEl.addEventListener('input', applyPlayback);
 volumeEl.addEventListener('input', applyPlayback);
 
 rateEl.oninput = () => rateVal.textContent = rateEl.value;
+
+// ===== Cấu hình ủng hộ (footer) =====
+// Cách 1: dán link ủng hộ (SePay, MoMo, donate page...) -> QR tự sinh
+// Cách 2: đặt QR_IMAGE = 'ten-anh-qr.png' rồi bỏ file ảnh vào thư mục app
+const DONATE_URL = '';
+const QR_IMAGE = 'qr.jpg';
+(function setupDonate() {
+  const footer = document.querySelector('.footer');
+  const img = document.getElementById('qrImg');
+  const link = document.getElementById('donateLink');
+  if (QR_IMAGE) {
+    img.src = QR_IMAGE;
+    img.style.display = 'block';
+  } else if (DONATE_URL) {
+    img.src = 'https://api.qrserver.com/v1/create-qr-code/?size=300x300&margin=0&data=' + encodeURIComponent(DONATE_URL);
+    img.style.display = 'block';
+    link.href = DONATE_URL;
+    link.style.display = 'inline';
+  } else {
+    footer.style.display = 'none';
+    return;
+  }
+})();
+
+applyI18n();
 </script>
 </body>
 </html>
