@@ -329,8 +329,8 @@ function selectFile(i, autoplay) {
   if (autoplay) play();
 }
 
-prevBtn.onclick = () => selectFile(currentFile - 1, false);
-nextBtn.onclick = () => selectFile(currentFile + 1, false);
+prevBtn.onclick = () => selectFile(currentFile - 1, true);
+nextBtn.onclick = () => selectFile(currentFile + 1, true);
 
 clearBtn.onclick = () => {
   stopPlayback();
