@@ -45,11 +45,20 @@
   #status { font-size: 13px; color: #a6adc8; }
   .footer {
     margin-top: 28px; padding-top: 16px; border-top: 1px solid #45475a;
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: center; justify-items: center; gap: 16px;
     text-align: center; font-size: 13px; color: #6c7086;
   }
-  .footer .qr { width: 140px; height: 140px; margin: 8px auto; display: block; background: #fff; padding: 6px; border-radius: 8px; }
+  .footer #donateArea { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; }
+  .footer .qr { width: 120px; height: 120px; margin: 0; display: block; background: #fff; padding: 6px; border-radius: 8px; flex: 0 0 auto; }
   .footer a { color: #89b4fa; }
   .footer .hint-line { margin-top: 6px; }
+  .footer #donateHint { margin-top: 0; }
+  .footer .visit-counter { align-self: start; justify-self: stretch; margin-top: 0; font-size: 18px; color: #cdd6f4; font-weight: 600; white-space: nowrap; }
+  @media (max-width: 600px) {
+    .footer { overflow-x: auto; }
+    .footer .qr { width: 100px; height: 100px; }
+  }
   #fileList {
     margin-top: 8px; max-height: 180px; overflow-y: auto;
     border: 1px solid #45475a; border-radius: 8px;
@@ -116,6 +125,7 @@
   <div class="controls">
     <button id="fileBtn" data-i18n-title="ui.fileBtn" title="Chọn file .txt (có thể chọn nhiều)">📂</button>
     <button id="clearBtn" data-i18n-title="ui.clearBtn" title="Xóa danh sách" style="display:none">🗑</button>
+    <button id="downloadBtn" data-i18n-title="ui.download" title="Tải MP3">⬇️</button>
     <input type="file" id="fileInput" accept=".txt" multiple hidden>
     <label><span style="white-space:nowrap"><span data-i18n="ui.rate">Tốc độ</span> <span id="rateVal">1.0</span>x</span>
       <input type="range" id="rate" min="0.5" max="2" step="0.1" value="1">
@@ -131,10 +141,13 @@
   <p class="hint" data-i18n-html="ui.hint">Giọng neural Microsoft Edge — cần kết nối internet. Chạy server bằng: <code>node server.js</code></p>
 
   <div class="footer">
-    <div data-i18n="ui.footerTitle">Ủng hộ tác giả</div>
-    <img class="qr" id="qrImg" alt="QR" style="display:none">
-    <a id="donateLink" href="#" target="_blank" rel="noopener" style="display:none" data-i18n="ui.donateLink">Ủng hộ ngay</a>
-    <div class="hint-line" id="donateHint" data-i18n="ui.donateHint">Quét mã QR để ủng hộ dự án</div>
+    <div id="donateArea">
+      <div data-i18n="ui.footerTitle">Ủng hộ tác giả</div>
+      <img class="qr" id="qrImg" alt="QR" style="display:none">
+      <a id="donateLink" href="#" target="_blank" rel="noopener" style="display:none" data-i18n="ui.donateLink">Ủng hộ ngay</a>
+      <div class="hint-line" id="donateHint" data-i18n="ui.donateHint">Quét mã QR để ủng hộ dự án</div>
+    </div>
+    <div class="hint-line visit-counter"><span data-i18n="ui.visits">Lượt truy cập:</span> <span id="visitCount">__VISIT_COUNT__</span></div>
   </div>
 </div>
 
@@ -154,6 +167,7 @@ const player = document.getElementById('player');
 const fileInput = document.getElementById('fileInput');
 const fileBtn = document.getElementById('fileBtn');
 const clearBtn = document.getElementById('clearBtn');
+const downloadBtn = document.getElementById('downloadBtn');
 const fileListEl = document.getElementById('fileList');
 const uiLangEl = document.getElementById('uiLang');
 
@@ -165,6 +179,7 @@ const I18N = {
     'ui.prev': 'File trước', 'ui.play': 'Phát', 'ui.replay': 'Phát lại', 'ui.pause': 'Tạm dừng',
     'ui.stop': 'Dừng', 'ui.next': 'File sau',
     'ui.fileBtn': 'Chọn file .txt (có thể chọn nhiều)', 'ui.clearBtn': 'Xóa danh sách',
+    'ui.download': 'Tải MP3', 'ui.downloading': 'Đang tải xuống...', 'ui.downloadReady': 'Đã tải MP3.',
     'ui.ph': 'Nhập hoặc dán văn bản vào đây...',
     'ui.hint': 'Giọng neural Microsoft Edge — cần kết nối internet. Chạy server bằng: <code>node server.js</code>',
     'ui.needText': 'Hãy nhập văn bản trước.',
@@ -177,6 +192,7 @@ const I18N = {
     'ui.fileOf': 'File ', 'ui.of': '/', 'ui.serverHint': 'Hãy mở app qua http://localhost:3000 (chạy: node server.js)',
     'ui.footerTitle': 'Ủng hộ tác giả', 'ui.donateLink': 'Ủng hộ ngay',
     'ui.donateHint': 'Quét mã QR để ủng hộ dự án',
+    'ui.visits': 'Lượt truy cập:',
   },
   en: {
     'ui.title': 'Text to Speech',
@@ -184,6 +200,7 @@ const I18N = {
     'ui.prev': 'Previous file', 'ui.play': 'Play', 'ui.replay': 'Play again', 'ui.pause': 'Pause',
     'ui.stop': 'Stop', 'ui.next': 'Next file',
     'ui.fileBtn': 'Choose .txt files (multiple allowed)', 'ui.clearBtn': 'Clear list',
+    'ui.download': 'Download MP3', 'ui.downloading': 'Downloading...', 'ui.downloadReady': 'MP3 downloaded.',
     'ui.ph': 'Type or paste text here...',
     'ui.hint': 'Microsoft Edge neural voices — internet required. Run server with: <code>node server.js</code>',
     'ui.needText': 'Please enter some text first.',
@@ -196,6 +213,7 @@ const I18N = {
     'ui.fileOf': 'File ', 'ui.of': '/', 'ui.serverHint': 'Open the app via http://localhost:3000 (run: node server.js)',
     'ui.footerTitle': 'Support the author', 'ui.donateLink': 'Donate now',
     'ui.donateHint': 'Scan the QR code to support this project',
+    'ui.visits': 'Visits:',
   },
 };
 let uiLang = localStorage.getItem('uiLang') || 'vi';
@@ -222,6 +240,7 @@ let files = [];
 let currentFile = -1;
 let currentUrl = null;
 let generating = false;
+let downloading = false;
 let autoNext = true;
 
 // ---------- Playlist ----------
@@ -254,6 +273,10 @@ function renderList() {
   if (cur) {
     statusEl.textContent = t('ui.fileOf') + (currentFile + 1) + t('ui.of') + files.length + ': ' + cur.name;
   }
+}
+
+function updateDownloadButton() {
+  downloadBtn.disabled = generating || downloading;
 }
 
 // ---------- Nhớ vị trí đang đọc ----------
@@ -312,6 +335,7 @@ function stopPlayback() {
   player.load();
   currentUrl = null; // không revoke: URL có thể đang được cache trong files[].audioUrl
   setPlayIcon(false);
+  updateDownloadButton();
 }
 
 function selectFile(i, autoplay) {
@@ -326,6 +350,7 @@ function selectFile(i, autoplay) {
     player.currentTime = 0;
     statusEl.textContent = t('ui.ready') + files[i].name;
   }
+  updateDownloadButton();
   if (autoplay) play();
 }
 
@@ -338,6 +363,7 @@ clearBtn.onclick = () => {
   files = [];
   currentFile = -1;
   textEl.value = '';
+  updateDownloadButton();
   renderList();
   statusEl.textContent = '';
 };
@@ -436,6 +462,7 @@ function prefetchNext() {
     })
     .then(blob => {
       if (files[next] && !files[next].audioUrl) {
+        files[next].audioBlob = blob;
         files[next].audioUrl = URL.createObjectURL(blob);
         console.log('Prefetch xong:', files[next].name);
       }
@@ -444,6 +471,64 @@ function prefetchNext() {
     .finally(() => { if (files[next]) files[next].prefetching = false; });
   return f.prefetchPromise;
 }
+
+async function downloadAudio() {
+  const text = textEl.value.trim();
+  if (!text) { statusEl.textContent = t('ui.needText'); return; }
+
+  downloading = true;
+  updateDownloadButton();
+  statusEl.textContent = t('ui.downloading');
+
+  try {
+    let blob = null;
+    const cf = currentFile >= 0 ? files[currentFile] : null;
+    if (cf && cf.audioBlob) blob = cf.audioBlob;
+    else if (cf && cf.audioUrl) blob = await fetch(cf.audioUrl).then(r => r.blob());
+    else if (currentUrl) blob = await fetch(currentUrl).then(r => r.blob());
+
+    if (!blob) {
+      const res = await fetch('/tts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text,
+          lang: langEl.value,
+          voice: voiceEl.value || '',
+          rate: '+0%',
+          volume: '+0%',
+        }),
+      });
+      if (!res.ok) throw new Error(await res.text());
+      blob = await res.blob();
+    }
+
+    if (cf) cf.audioBlob = blob;
+
+    let filename = 'text-to-speech.mp3';
+    if (cf) {
+      filename = cf.name.replace(/\.[^.]+$/, '') + '.mp3';
+    }
+
+    const downloadUrl = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = downloadUrl;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(downloadUrl), 1000);
+    statusEl.textContent = t('ui.downloadReady');
+  } catch (e) {
+    statusEl.textContent = t('ui.error') + e.message;
+  } finally {
+    downloading = false;
+    updateDownloadButton();
+  }
+}
+
+downloadBtn.onclick = downloadAudio;
+updateDownloadButton();
 
 async function play() {
   playBtn.title = t('ui.play');
@@ -475,6 +560,7 @@ async function play() {
   statusEl.textContent = t('ui.generating');
   generating = true;
   playBtn.disabled = true;
+  updateDownloadButton();
 
   try {
     const res = await fetch('/tts', {
@@ -490,11 +576,15 @@ async function play() {
     });
     if (!res.ok) throw new Error(await res.text());
     const blob = await res.blob();
+    if (currentFile >= 0 && files[currentFile]) {
+      files[currentFile].audioBlob = blob;
+    }
     if (currentUrl) URL.revokeObjectURL(currentUrl);
     currentUrl = URL.createObjectURL(blob);
     if (currentFile >= 0 && files[currentFile]) {
       files[currentFile].audioUrl = currentUrl;
     }
+    updateDownloadButton();
     player.src = currentUrl;
     player.currentTime = 0;
     applyPlayback();
@@ -513,6 +603,7 @@ async function play() {
   } finally {
     generating = false;
     playBtn.disabled = false;
+    updateDownloadButton();
   }
 }
 
@@ -566,7 +657,7 @@ rateEl.oninput = () => rateVal.textContent = rateEl.value;
 const DONATE_URL = '';
 const QR_IMAGE = 'qr.jpg';
 (function setupDonate() {
-  const footer = document.querySelector('.footer');
+  const donateArea = document.getElementById('donateArea');
   const img = document.getElementById('qrImg');
   const link = document.getElementById('donateLink');
   if (QR_IMAGE) {
@@ -578,7 +669,7 @@ const QR_IMAGE = 'qr.jpg';
     link.href = DONATE_URL;
     link.style.display = 'inline';
   } else {
-    footer.style.display = 'none';
+    donateArea.style.display = 'none';
     return;
   }
 })();

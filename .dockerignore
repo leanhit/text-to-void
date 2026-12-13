@@ -2,3 +2,5 @@ node_modules
 .git
 *.log
 nul
+visit-count.json
+visit-count.json.tmp

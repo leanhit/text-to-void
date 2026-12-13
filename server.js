@@ -5,6 +5,36 @@ const { MsEdgeTTS, OUTPUT_FORMAT } = require('msedge-tts');
 
 const PORT = process.env.PORT || 3000;
 const FORMAT = OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3;
+const VISIT_COUNT_FILE = process.env.VISIT_COUNT_FILE || path.join(__dirname, 'visit-count.json');
+let visitCount = 0;
+let visitWriteQueue = Promise.resolve();
+
+async function loadVisitCount() {
+  try {
+    const data = JSON.parse(await fs.promises.readFile(VISIT_COUNT_FILE, 'utf8'));
+    if (!Number.isSafeInteger(data.count) || data.count < 0) {
+      throw new Error('Invalid visit count data');
+    }
+    return data.count;
+  } catch (e) {
+    if (e.code === 'ENOENT') return 0;
+    throw e;
+  }
+}
+
+function recordVisit() {
+  let count;
+  const write = visitWriteQueue.then(async () => {
+    count = visitCount + 1;
+    const tempPath = VISIT_COUNT_FILE + '.tmp';
+    await fs.promises.writeFile(tempPath, JSON.stringify({ count }) + '\n', 'utf8');
+    await fs.promises.rename(tempPath, VISIT_COUNT_FILE);
+    visitCount = count;
+    return count;
+  });
+  visitWriteQueue = write.catch(() => {});
+  return write;
+}
 
 // Tách văn bản thành các đoạn nhỏ tại ranh giới câu
 function splitText(text, maxLen = 1800) {
@@ -87,8 +117,16 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://localhost:${PORT}`);
 
   if (req.method === 'GET' && url.pathname === '/') {
-    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-    fs.createReadStream(path.join(__dirname, 'index.html')).pipe(res);
+    try {
+      const count = await recordVisit();
+      const html = await fs.promises.readFile(path.join(__dirname, 'index.html'), 'utf8');
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(html.replace('__VISIT_COUNT__', String(count)));
+    } catch (e) {
+      console.error('Failed to update visit count:', e.message);
+      res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Unable to load the page');
+    }
     return;
   }
 
@@ -181,13 +219,25 @@ const server = http.createServer(async (req, res) => {
   res.writeHead(404); res.end('not found');
 });
 
-server.listen(PORT, () => {
-  console.log(`Dang chay: http://localhost:${PORT}`);
-  // Khởi tạo sẵn kết nối cho 2 giọng Việt phổ biến
-  (async () => {
-    for (const v of ['vi-VN-HoaiMyNeural', 'vi-VN-NamMinhNeural']) {
-      try { await getEdge(v); console.log('Edge ready:', v); }
-      catch (e) { console.log('Edge warmup failed:', v, e.message); }
-    }
-  })();
-});
+async function startServer() {
+  try {
+    visitCount = await loadVisitCount();
+  } catch (e) {
+    console.error('Failed to load visit count:', e.message);
+    process.exitCode = 1;
+    return;
+  }
+
+  server.listen(PORT, () => {
+    console.log(`Dang chay: http://localhost:${PORT}`);
+    // Khởi tạo sẵn kết nối cho 2 giọng Việt phổ biến
+    (async () => {
+      for (const v of ['vi-VN-HoaiMyNeural', 'vi-VN-NamMinhNeural']) {
+        try { await getEdge(v); console.log('Edge ready:', v); }
+        catch (e) { console.log('Edge warmup failed:', v, e.message); }
+      }
+    })();
+  });
+}
+
+startServer();
