@@ -99,18 +99,124 @@ async function synthChunkEdge(chunk, voice, prosody) {
 }
 
 // Dự phòng: Google Translate TTS (giới hạn ~200 ký tự/request)
+async function synthGoogleChunk(text, lang = 'vi') {
+  const url = 'https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=' + encodeURIComponent(lang) + '&q=' + encodeURIComponent(text);
+  const r = await fetch(url, {
+    headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' },
+  });
+  if (!r.ok) throw new Error('Google TTS HTTP ' + r.status);
+  return Buffer.from(await r.arrayBuffer());
+}
+
 async function synthGoogle(text, lang = 'vi') {
   const parts = [];
   for (const c of splitText(text, 190)) {
-    const url = 'https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=' + encodeURIComponent(lang) + '&q=' + encodeURIComponent(c);
-    const r = await fetch(url, {
-      headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' },
-    });
-    if (!r.ok) throw new Error('Google TTS HTTP ' + r.status);
-    parts.push(Buffer.from(await r.arrayBuffer()));
+    parts.push(await synthGoogleChunk(c, lang));
     await new Promise(r2 => setTimeout(r2, 80));
   }
   return Buffer.concat(parts);
+}
+
+async function resolveVoice(voice, lang) {
+  if (voice) return voice;
+  try {
+    const t = new MsEdgeTTS();
+    const voices = await t.getVoices();
+    const prefix = (lang || 'vi').toLowerCase();
+    const match = voices.find(x => x.Locale && x.Locale.toLowerCase().startsWith(prefix)) || voices[0];
+    return match ? match.ShortName : 'vi-VN-HoaiMyNeural';
+  } catch {
+    return 'vi-VN-HoaiMyNeural';
+  }
+}
+
+function frameAudio(audio) {
+  const frame = Buffer.allocUnsafe(4 + audio.length);
+  frame.writeUInt32BE(audio.length, 0);
+  audio.copy(frame, 4);
+  return frame;
+}
+
+function frameStreamError(error) {
+  const message = Buffer.from(error.message || 'TTS stream failed', 'utf8');
+  const frame = Buffer.allocUnsafe(8 + message.length);
+  frame.writeUInt32BE(0, 0);
+  frame.writeUInt32BE(message.length, 4);
+  message.copy(frame, 8);
+  return frame;
+}
+
+function writeResponse(res, chunk) {
+  return new Promise((resolve, reject) => {
+    res.write(chunk, error => error ? reject(error) : resolve());
+  });
+}
+
+async function streamTts(res, { text, voice, lang, prosody }) {
+  const chunks = splitText(text);
+  let googleChunks = null;
+  let firstAudio;
+  let googleFallback = false;
+
+  try {
+    firstAudio = await synthChunkEdge(chunks[0], voice, prosody);
+  } catch (e) {
+    console.log('Edge failed before stream, continue with Google TTS:', e.message);
+    googleChunks = splitText(text, 190);
+    firstAudio = await synthGoogleChunk(googleChunks[0], lang || 'vi');
+    googleFallback = true;
+  }
+
+  if (res.destroyed) return;
+
+  const expectedChunks = googleFallback ? googleChunks.length : chunks.length;
+  res.writeHead(200, {
+    'Content-Type': 'application/octet-stream',
+    'Cache-Control': 'no-store',
+    'X-Accel-Buffering': 'no',
+    'X-TTS-Chunk-Count': String(expectedChunks),
+  });
+  res.flushHeaders();
+
+  try {
+    await writeResponse(res, frameAudio(firstAudio));
+    console.log('Stream progress:', 1 + '/' + expectedChunks);
+
+    if (googleFallback) {
+      for (let i = 1; i < googleChunks.length; i++) {
+        if (res.destroyed) return;
+        try {
+          const audio = await synthGoogleChunk(googleChunks[i], lang || 'vi');
+          await writeResponse(res, frameAudio(audio));
+          console.log('Stream progress:', (i + 1) + '/' + googleChunks.length);
+          await new Promise(r2 => setTimeout(r2, 80));
+        } catch (e) {
+          console.log('Google TTS stream failed:', e.message);
+          await writeResponse(res, frameStreamError(e));
+          res.end();
+          return;
+        }
+      }
+    } else {
+      for (let i = 1; i < chunks.length; i++) {
+        if (res.destroyed) return;
+        try {
+          const audio = await synthChunkEdge(chunks[i], voice, prosody);
+          await writeResponse(res, frameAudio(audio));
+          console.log('Stream progress:', (i + 1) + '/' + chunks.length);
+        } catch (e) {
+          console.log('Edge stream failed:', e.message);
+          await writeResponse(res, frameStreamError(e));
+          res.end();
+          return;
+        }
+      }
+    }
+
+    res.end();
+  } catch (e) {
+    if (!res.destroyed) res.destroy(e);
+  }
 }
 
 const server = http.createServer(async (req, res) => {
@@ -143,6 +249,36 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  if (req.method === 'POST' && url.pathname === '/tts-stream') {
+    let body = '';
+    req.on('data', c => body += c);
+    req.on('end', async () => {
+      try {
+        const { text, voice, lang, rate, pitch, volume } = JSON.parse(body || '{}');
+        if (!text || !text.trim()) {
+          res.writeHead(400); res.end('missing text'); return;
+        }
+        const resolvedVoice = await resolveVoice(voice, lang);
+        const prosody = {
+          rate: rate !== undefined ? String(rate) : '+0%',
+          pitch: pitch !== undefined ? String(pitch) : '+0Hz',
+          volume: volume !== undefined ? String(volume) : '+0%',
+        };
+        console.log('Streaming TTS request:', text.length, 'chars | voice:', resolvedVoice, '| lang:', lang);
+        await streamTts(res, { text, voice: resolvedVoice, lang, prosody });
+      } catch (e) {
+        console.log('TTS stream error:', e.message);
+        if (!res.headersSent) {
+          res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end('TTS error: ' + e.message);
+        } else if (!res.destroyed) {
+          res.destroy(e);
+        }
+      }
+    });
+    return;
+  }
+
   if (req.method === 'POST' && url.pathname === '/tts') {
     let body = '';
     req.on('data', c => body += c);
@@ -159,16 +295,7 @@ const server = http.createServer(async (req, res) => {
           volume: volume !== undefined ? String(volume) : '+0%',
         };
         // Không chỉ định giọng -> tự chọn giọng đầu tiên theo ngôn ngữ
-        let resolvedVoice = voice;
-        if (!resolvedVoice) {
-          try {
-            const t = new MsEdgeTTS();
-            const vs = await t.getVoices();
-            const prefix = (lang || 'vi').toLowerCase();
-            const m = vs.find(x => x.Locale && x.Locale.toLowerCase().startsWith(prefix)) || vs[0];
-            resolvedVoice = m ? m.ShortName : 'vi-VN-HoaiMyNeural';
-          } catch { resolvedVoice = 'vi-VN-HoaiMyNeural'; }
-        }
+        const resolvedVoice = await resolveVoice(voice, lang);
         const chunks = splitText(text);
         const buffers = [];
         let edgeFailed = false;

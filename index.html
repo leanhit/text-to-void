@@ -184,6 +184,7 @@ const I18N = {
     'ui.hint': 'Giọng neural Microsoft Edge — cần kết nối internet. Chạy server bằng: <code>node server.js</code>',
     'ui.needText': 'Hãy nhập văn bản trước.',
     'ui.generating': 'Đang tạo giọng đọc, vui lòng đợi...',
+    'ui.streaming': 'Đang phát, tiếp tục tạo ',
     'ui.playing': 'Đang phát...', 'ui.paused': 'Đã tạm dừng.', 'ui.stopped': 'Đã dừng.',
     'ui.done': 'Hoàn thành.', 'ui.error': 'Lỗi: ', 'ui.playErr': 'Lỗi phát audio.',
     'ui.blocked': 'Audio đã tạo xong nhưng trình duyệt chặn phát. Hãy bấm lại nút Phát.',
@@ -205,6 +206,7 @@ const I18N = {
     'ui.hint': 'Microsoft Edge neural voices — internet required. Run server with: <code>node server.js</code>',
     'ui.needText': 'Please enter some text first.',
     'ui.generating': 'Generating voice, please wait...',
+    'ui.streaming': 'Playing while generating ',
     'ui.playing': 'Playing...', 'ui.paused': 'Paused.', 'ui.stopped': 'Stopped.',
     'ui.done': 'Finished.', 'ui.error': 'Error: ', 'ui.playErr': 'Playback error.',
     'ui.blocked': 'Audio ready but browser blocked playback. Press Play again.',
@@ -239,8 +241,13 @@ const totTimeEl = document.getElementById('totTime');
 let files = [];
 let currentFile = -1;
 let currentUrl = null;
+let currentAudioBlob = null;
+let currentMediaSourceUrl = null;
+let activeStreamController = null;
+let streamSession = 0;
 let generating = false;
 let downloading = false;
+let isStreaming = false;
 let autoNext = true;
 
 // ---------- Playlist ----------
@@ -276,7 +283,7 @@ function renderList() {
 }
 
 function updateDownloadButton() {
-  downloadBtn.disabled = generating || downloading;
+  downloadBtn.disabled = generating || downloading || isStreaming;
 }
 
 // ---------- Nhớ vị trí đang đọc ----------
@@ -314,14 +321,14 @@ function fmtTime(s) {
 player.addEventListener('timeupdate', () => {
   const now = Date.now();
   if (now - lastSave > 5000) { lastSave = now; savePos(); }
-  if (player.duration) {
+  curTimeEl.textContent = fmtTime(player.currentTime);
+  if (player.duration && isFinite(player.duration)) {
     seekEl.value = Math.round((player.currentTime / player.duration) * 1000);
-    curTimeEl.textContent = fmtTime(player.currentTime);
     totTimeEl.textContent = fmtTime(player.duration);
   }
 });
 player.addEventListener('loadedmetadata', () => {
-  totTimeEl.textContent = fmtTime(player.duration);
+  if (isFinite(player.duration)) totTimeEl.textContent = fmtTime(player.duration);
 });
 // Tua bằng thanh progress (chỉ chế độ online)
 seekEl.addEventListener('input', () => {
@@ -330,9 +337,18 @@ seekEl.addEventListener('input', () => {
 
 function stopPlayback() {
   savePos();
+  streamSession++;
+  if (activeStreamController) activeStreamController.abort();
+  activeStreamController = null;
+  isStreaming = false;
+  generating = false;
+  playBtn.disabled = false;
+  seekEl.disabled = false;
   player.pause();
   player.removeAttribute('src');
   player.load();
+  if (currentMediaSourceUrl) URL.revokeObjectURL(currentMediaSourceUrl);
+  currentMediaSourceUrl = null;
   currentUrl = null; // không revoke: URL có thể đang được cache trong files[].audioUrl
   setPlayIcon(false);
   updateDownloadButton();
@@ -342,6 +358,7 @@ function selectFile(i, autoplay) {
   if (i < 0 || i >= files.length) return;
   stopPlayback();
   currentFile = i;
+  currentAudioBlob = files[i].audioBlob || null;
   textEl.value = files[i].text;
   renderList();
   if (files[i].audioUrl) {
@@ -362,6 +379,7 @@ clearBtn.onclick = () => {
   files.forEach(f => { if (f.audioUrl) URL.revokeObjectURL(f.audioUrl); });
   files = [];
   currentFile = -1;
+  currentAudioBlob = null;
   textEl.value = '';
   updateDownloadButton();
   renderList();
@@ -485,7 +503,8 @@ async function downloadAudio() {
     const cf = currentFile >= 0 ? files[currentFile] : null;
     if (cf && cf.audioBlob) blob = cf.audioBlob;
     else if (cf && cf.audioUrl) blob = await fetch(cf.audioUrl).then(r => r.blob());
-    else if (currentUrl) blob = await fetch(currentUrl).then(r => r.blob());
+    else if (currentAudioBlob) blob = currentAudioBlob;
+    else if (currentUrl && currentUrl !== currentMediaSourceUrl) blob = await fetch(currentUrl).then(r => r.blob());
 
     if (!blob) {
       const res = await fetch('/tts', {
@@ -503,6 +522,7 @@ async function downloadAudio() {
       blob = await res.blob();
     }
 
+    currentAudioBlob = blob;
     if (cf) cf.audioBlob = blob;
 
     let filename = 'text-to-speech.mp3';
@@ -530,6 +550,225 @@ async function downloadAudio() {
 downloadBtn.onclick = downloadAudio;
 updateDownloadButton();
 
+function progressivePlaybackSupported() {
+  return typeof MediaSource !== 'undefined'
+    && typeof MediaSource.isTypeSupported === 'function'
+    && MediaSource.isTypeSupported('audio/mpeg')
+    && typeof ReadableStream !== 'undefined';
+}
+
+function appendAudioSegment(sourceBuffer, segment) {
+  return new Promise((resolve, reject) => {
+    const cleanup = () => {
+      sourceBuffer.removeEventListener('updateend', onUpdateEnd);
+      sourceBuffer.removeEventListener('error', onError);
+      sourceBuffer.removeEventListener('abort', onAbort);
+    };
+    const onUpdateEnd = () => { cleanup(); resolve(); };
+    const onError = () => { cleanup(); reject(new Error('Audio segment could not be decoded')); };
+    const onAbort = () => { cleanup(); reject(new DOMException('Audio append cancelled', 'AbortError')); };
+    sourceBuffer.addEventListener('updateend', onUpdateEnd, { once: true });
+    sourceBuffer.addEventListener('error', onError, { once: true });
+    sourceBuffer.addEventListener('abort', onAbort, { once: true });
+    try {
+      sourceBuffer.appendBuffer(segment);
+    } catch (e) {
+      cleanup();
+      reject(e);
+    }
+  });
+}
+
+function mergeBytes(left, right) {
+  const merged = new Uint8Array(left.length + right.length);
+  merged.set(left);
+  merged.set(right, left.length);
+  return merged;
+}
+
+async function playProgressively(text, requestBody) {
+  const session = ++streamSession;
+  const controller = new AbortController();
+  const mediaSource = new MediaSource();
+  const mediaUrl = URL.createObjectURL(mediaSource);
+  const sourceOpen = new Promise((resolve, reject) => {
+    mediaSource.addEventListener('sourceopen', resolve, { once: true });
+    mediaSource.addEventListener('error', () => reject(new Error(t('ui.playErr'))), { once: true });
+  });
+  activeStreamController = controller;
+  currentMediaSourceUrl = mediaUrl;
+  currentUrl = mediaUrl;
+  player.src = mediaUrl;
+  player.currentTime = 0;
+  applyPlayback();
+  isStreaming = true;
+  seekEl.disabled = true;
+  updateDownloadButton();
+
+  let resolveFirstSegment;
+  let rejectFirstSegment;
+  let firstSegmentStarted = false;
+  const firstSegment = new Promise((resolve, reject) => {
+    resolveFirstSegment = resolve;
+    rejectFirstSegment = reject;
+  });
+  const savedPosition = currentFile >= 0 ? getPos(currentFile) : 0;
+  const resumeAt = savedPosition > 3 ? savedPosition : 0;
+
+  const consumeStream = async () => {
+    let sourceBuffer = null;
+    let receivedChunks = 0;
+    const audioParts = [];
+
+    try {
+      const response = await fetch('/tts-stream', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(requestBody),
+        signal: controller.signal,
+      });
+      if (!response.ok) throw new Error(await response.text());
+
+      const expectedChunks = Number(response.headers.get('X-TTS-Chunk-Count'));
+      if (!Number.isSafeInteger(expectedChunks) || expectedChunks < 1) {
+        throw new Error('Invalid audio stream response');
+      }
+      if (!response.body) throw new Error('Streaming response is not supported');
+
+      await sourceOpen;
+      if (session !== streamSession) throw new DOMException('Playback cancelled', 'AbortError');
+      sourceBuffer = mediaSource.addSourceBuffer('audio/mpeg');
+      sourceBuffer.mode = 'sequence';
+      totTimeEl.textContent = '--:--';
+
+      const appendSegment = async (segment) => {
+        if (session !== streamSession) throw new DOMException('Playback cancelled', 'AbortError');
+        audioParts.push(segment);
+        await appendAudioSegment(sourceBuffer, segment);
+        if (session !== streamSession) throw new DOMException('Playback cancelled', 'AbortError');
+        receivedChunks++;
+
+        if (!firstSegmentStarted) {
+          const bufferedEnd = sourceBuffer.buffered.length
+            ? sourceBuffer.buffered.end(sourceBuffer.buffered.length - 1)
+            : 0;
+          if (resumeAt && bufferedEnd < resumeAt && receivedChunks < expectedChunks) {
+            statusEl.textContent = t('ui.generating') + receivedChunks + '/' + expectedChunks;
+            return;
+          }
+          if (resumeAt && bufferedEnd >= resumeAt) {
+            player.currentTime = resumeAt;
+          } else if (resumeAt) {
+            clearPos(currentFile);
+          }
+          firstSegmentStarted = true;
+          statusEl.textContent = t('ui.streaming') + receivedChunks + '/' + expectedChunks + '...';
+          try {
+            await player.play();
+          } catch (e) {
+            console.log('play() blocked:', e.name, e.message);
+            statusEl.textContent = t('ui.blocked') + ' (' + e.name + ')';
+            playBtn.title = t('ui.replay');
+          }
+          resolveFirstSegment();
+        } else if (isOnlinePlaying()) {
+          statusEl.textContent = t('ui.streaming') + receivedChunks + '/' + expectedChunks + '...';
+        }
+      };
+
+      const decoder = new TextDecoder();
+      let pending = new Uint8Array(0);
+      const parseFrames = async () => {
+        while (pending.length >= 4) {
+          const view = new DataView(pending.buffer, pending.byteOffset, pending.byteLength);
+          const length = view.getUint32(0);
+          if (length === 0) {
+            if (pending.length < 8) return;
+            const errorLength = view.getUint32(4);
+            if (errorLength > 4096) throw new Error('Invalid audio stream error frame');
+            if (pending.length < 8 + errorLength) return;
+            throw new Error(decoder.decode(pending.subarray(8, 8 + errorLength)));
+          }
+          if (length > 50 * 1024 * 1024) throw new Error('Invalid audio stream frame size');
+          if (pending.length < 4 + length) return;
+
+          const segment = pending.slice(4, 4 + length);
+          pending = pending.slice(4 + length);
+          await appendSegment(segment);
+        }
+      };
+
+      const reader = response.body.getReader();
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        pending = mergeBytes(pending, value);
+        await parseFrames();
+      }
+      await parseFrames();
+
+      if (pending.length) throw new Error('Incomplete audio stream frame');
+      if (receivedChunks !== expectedChunks) throw new Error('Audio stream ended before all segments arrived');
+      if (session !== streamSession) return;
+
+      if (mediaSource.readyState === 'open') mediaSource.endOfStream();
+      const blob = new Blob(audioParts, { type: 'audio/mpeg' });
+      currentAudioBlob = blob;
+      if (currentFile >= 0 && files[currentFile]) {
+        const file = files[currentFile];
+        if (file.audioUrl) URL.revokeObjectURL(file.audioUrl);
+        file.audioBlob = blob;
+        file.audioUrl = URL.createObjectURL(blob);
+      }
+      if (isOnlinePlaying()) statusEl.textContent = t('ui.playing');
+      prefetchNext();
+    } catch (e) {
+      if (session !== streamSession || e.name === 'AbortError') {
+        controller.abort();
+        if (!firstSegmentStarted) rejectFirstSegment(e);
+        return;
+      }
+      controller.abort();
+      if (!firstSegmentStarted) {
+        rejectFirstSegment(e);
+        player.pause();
+        player.removeAttribute('src');
+        player.load();
+        if (currentMediaSourceUrl === mediaUrl) {
+          URL.revokeObjectURL(mediaUrl);
+          currentMediaSourceUrl = null;
+          currentUrl = null;
+        }
+      } else {
+        statusEl.textContent = t('ui.error') + e.message;
+        player.pause();
+        player.removeAttribute('src');
+        player.load();
+        if (currentMediaSourceUrl === mediaUrl) {
+          URL.revokeObjectURL(mediaUrl);
+          currentMediaSourceUrl = null;
+          currentUrl = null;
+        }
+      }
+    } finally {
+      if (session === streamSession) {
+        isStreaming = false;
+        generating = false;
+        playBtn.disabled = false;
+        seekEl.disabled = false;
+        activeStreamController = null;
+        updateDownloadButton();
+      }
+    }
+  };
+
+  consumeStream().catch(e => {
+    if (!firstSegmentStarted) rejectFirstSegment(e);
+    if (session === streamSession) statusEl.textContent = t('ui.error') + e.message;
+  });
+  await firstSegment;
+}
+
 async function play() {
   playBtn.title = t('ui.play');
   const text = textEl.value.trim();
@@ -553,7 +792,7 @@ async function play() {
     seekToSaved();
     player.play().catch(() => {});
     statusEl.textContent = t('ui.playing');
-    prefetchNext();
+    if (!isStreaming) prefetchNext();
     return;
   }
 
@@ -561,21 +800,34 @@ async function play() {
   generating = true;
   playBtn.disabled = true;
   updateDownloadButton();
+  currentAudioBlob = null;
 
   try {
+    const requestBody = {
+      text,
+      lang: langEl.value,
+      voice: voiceEl.value || '',
+      rate: '+0%',
+      volume: '+0%',
+    };
+    if (progressivePlaybackSupported()) {
+      try {
+        await playProgressively(text, requestBody);
+        return;
+      } catch (e) {
+        if (e.name === 'AbortError') throw e;
+        console.log('Progressive playback failed, retrying full audio:', e.message);
+      }
+    }
+
     const res = await fetch('/tts', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        text,
-        lang: langEl.value,
-        voice: voiceEl.value || '',
-        rate: '+0%', // tốc độ chỉnh bằng playbackRate ở player
-        volume: '+0%', // âm lượng chỉnh bằng player.volume
-      }),
+      body: JSON.stringify(requestBody),
     });
     if (!res.ok) throw new Error(await res.text());
     const blob = await res.blob();
+    currentAudioBlob = blob;
     if (currentFile >= 0 && files[currentFile]) {
       files[currentFile].audioBlob = blob;
     }
@@ -599,7 +851,7 @@ async function play() {
       playBtn.title = t('ui.replay');
     }
   } catch (e) {
-    statusEl.textContent = t('ui.error') + e.message;
+    if (e.name !== 'AbortError') statusEl.textContent = t('ui.error') + e.message;
   } finally {
     generating = false;
     playBtn.disabled = false;
@@ -634,8 +886,9 @@ function togglePlay() {
 playBtn.onclick = togglePlay;
 
 stopBtn.onclick = () => {
+  if (isStreaming) stopPlayback();
   player.pause();
-  player.currentTime = 0;
+  if (player.src) player.currentTime = 0;
   statusEl.textContent = t('ui.stopped');
 };
 
