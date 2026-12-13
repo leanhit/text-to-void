@@ -1,4 +1,10 @@
-const batchModal = document.getElementById('batchModal');
+const readerTab = document.getElementById('readerTab');
+const batchTab = document.getElementById('batchTab');
+const readerPanel = document.getElementById('readerPanel');
+const batchPanel = document.getElementById('batchPanel');
+const batchLangSelect = document.getElementById('batchLang');
+const batchVoiceControl = document.getElementById('batchVoiceControl');
+const batchVoiceSelect = document.getElementById('batchVoice');
 const batchEngineSelect = document.getElementById('batchEngine');
 const batchEngineHint = document.getElementById('batchEngineHint');
 const batchFilesBtn = document.getElementById('batchFilesBtn');
@@ -11,16 +17,17 @@ const batchProgress = document.getElementById('batchProgress');
 const batchStatus = document.getElementById('batchStatus');
 const batchStartBtn = document.getElementById('batchStartBtn');
 const batchCancelBtn = document.getElementById('batchCancelBtn');
-const batchCloseBtn = document.getElementById('batchCloseBtn');
 
 const batchState = {
   directory: null,
+  files: [],
   running: false,
   cancelRequested: false,
   statuses: [],
 };
 let batchWorker = null;
 let workerRequestId = 0;
+let voiceLoadRequestId = 0;
 const workerRequests = new Map();
 const supportsFolderWrite = window.isSecureContext && typeof window.showDirectoryPicker === 'function';
 
@@ -92,7 +99,47 @@ function elapsedTime(milliseconds) {
 function renderBatchFolderName() {
   const name = batchState.directory?.name;
   batchFolderName.textContent = name || t('ui.batchNoFolder');
+  batchFolderName.title = name || '';
   batchFolderName.classList.toggle('selected', Boolean(name));
+}
+
+function showToolTab(tab) {
+  const isBatch = tab === 'batch';
+  readerTab.classList.toggle('active', !isBatch);
+  batchTab.classList.toggle('active', isBatch);
+  readerTab.setAttribute('aria-selected', String(!isBatch));
+  batchTab.setAttribute('aria-selected', String(isBatch));
+  readerTab.tabIndex = isBatch ? -1 : 0;
+  batchTab.tabIndex = isBatch ? 0 : -1;
+  readerPanel.hidden = isBatch;
+  batchPanel.hidden = !isBatch;
+  if (isBatch) {
+    batchCapabilityHint.hidden = supportsFolderWrite;
+    batchFolderBtn.hidden = !supportsFolderWrite;
+    renderBatchFolderName();
+    renderBatchFiles();
+    updateBatchControls();
+    if (!batchState.running) {
+      if (!batchState.files.length) batchStatus.textContent = t('ui.batchNoFiles');
+      else if (batchState.directory) {
+        batchStatus.textContent = batchText('ui.batchReady', { count: batchState.files.length });
+      } else {
+        batchStatus.textContent = batchText('ui.batchAddedFiles', { count: batchState.files.length });
+      }
+    }
+  }
+}
+
+readerTab.addEventListener('click', () => showToolTab('reader'));
+batchTab.addEventListener('click', () => showToolTab('batch'));
+for (const tab of [readerTab, batchTab]) {
+  tab.addEventListener('keydown', event => {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    event.preventDefault();
+    const nextTab = tab === readerTab ? batchTab : readerTab;
+    showToolTab(nextTab === batchTab ? 'batch' : 'reader');
+    nextTab.focus();
+  });
 }
 
 function updateBatchEngineHint() {
@@ -101,21 +148,75 @@ function updateBatchEngineHint() {
   batchEngineHint.textContent = t(key);
 }
 
+async function loadBatchVoices() {
+  const requestId = ++voiceLoadRequestId;
+  const previousVoice = batchVoiceSelect.value;
+  batchVoiceSelect.replaceChildren(new Option(t('ui.batchVoiceLoading'), ''));
+  batchVoiceSelect.disabled = batchState.running;
+  try {
+    const response = await fetch('/voices');
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const voices = await response.json();
+    if (!Array.isArray(voices)) throw new Error('Invalid voice list response');
+    if (requestId !== voiceLoadRequestId) return;
+
+    const language = batchLangSelect.value.toLowerCase();
+    const matchingVoices = voices.filter(voice =>
+      voice.Locale && voice.Locale.toLowerCase().startsWith(language)
+    );
+    batchVoiceSelect.replaceChildren();
+    for (const voice of matchingVoices) {
+      const gender = voice.Gender === 'Female'
+        ? (uiLangEl.value === 'en' ? 'Female' : 'Nữ')
+        : (uiLangEl.value === 'en' ? 'Male' : 'Nam');
+      const option = new Option(
+        `${gender} — ${voice.ShortName}`,
+        voice.ShortName,
+      );
+      batchVoiceSelect.appendChild(option);
+    }
+    if (!matchingVoices.length) {
+      batchVoiceSelect.add(new Option(t('ui.noVoice'), ''));
+    } else if (matchingVoices.some(voice => voice.ShortName === previousVoice)) {
+      batchVoiceSelect.value = previousVoice;
+    }
+  } catch (error) {
+    if (requestId !== voiceLoadRequestId) return;
+    batchVoiceSelect.replaceChildren(new Option(t('ui.voiceLoadErr'), ''));
+    batchStatus.textContent = batchText('ui.batchError', {
+      message: `${t('ui.voiceLoadErr')}: ${error instanceof Error ? error.message : String(error)}`,
+    });
+  } finally {
+    if (requestId === voiceLoadRequestId) {
+      batchVoiceSelect.disabled = batchState.running || batchEngineSelect.value !== 'server';
+    }
+  }
+}
+
+function updateBatchVoiceControl() {
+  const serverMode = batchEngineSelect.value === 'server';
+  batchVoiceControl.hidden = !serverMode;
+  batchVoiceSelect.disabled = batchState.running || !serverMode;
+  if (serverMode) loadBatchVoices();
+  else voiceLoadRequestId++;
+}
+
 function updateBatchControls() {
-  const hasFiles = files.length > 0;
+  const hasFiles = batchState.files.length > 0;
   batchStartBtn.disabled = batchState.running || !supportsFolderWrite || !batchState.directory || !hasFiles;
   batchFilesBtn.disabled = batchState.running;
   batchFileInput.disabled = batchState.running;
+  batchLangSelect.disabled = batchState.running;
   batchEngineSelect.disabled = batchState.running;
+  batchVoiceSelect.disabled = batchState.running || batchEngineSelect.value !== 'server';
   batchFolderBtn.disabled = batchState.running || !supportsFolderWrite;
   batchCancelBtn.hidden = !batchState.running;
   batchCancelBtn.disabled = batchState.cancelRequested;
-  batchCloseBtn.disabled = batchState.running;
 }
 
 function renderBatchFiles() {
   batchFileList.replaceChildren();
-  if (!files.length) {
+  if (!batchState.files.length) {
     const empty = document.createElement('p');
     empty.className = 'batch-file-row';
     empty.textContent = t('ui.batchNoFilesInModal');
@@ -123,7 +224,7 @@ function renderBatchFiles() {
     return;
   }
 
-  files.forEach((file, index) => {
+  batchState.files.forEach((file, index) => {
     const row = document.createElement('div');
     row.className = 'batch-file-row';
     const name = document.createElement('span');
@@ -152,9 +253,14 @@ function renderBatchFiles() {
       remove.title = t('ui.batchRemoveFile');
       remove.setAttribute('aria-label', t('ui.batchRemoveFile') + ': ' + file.name);
       remove.addEventListener('click', () => {
-        window.removeTextFileAt(index);
-        batchStatus.textContent = files.length
-          ? batchText('ui.batchAddedFiles', { count: files.length })
+        batchState.files.splice(index, 1);
+        batchState.statuses.splice(index, 1);
+        batchProgress.max = Math.max(batchState.files.length, 1);
+        batchProgress.value = batchState.statuses.filter(status => status === 'done' || status === 'error').length;
+        renderBatchFiles();
+        updateBatchControls();
+        batchStatus.textContent = batchState.files.length
+          ? batchText('ui.batchAddedFiles', { count: batchState.files.length })
           : t('ui.batchNoFiles');
       });
       row.appendChild(remove);
@@ -163,61 +269,67 @@ function renderBatchFiles() {
   });
 }
 
-function openBatchModal() {
-  batchState.statuses = files.map((_, index) => batchState.statuses[index] || 'pending');
-  batchProgress.max = Math.max(files.length, 1);
-  batchProgress.value = batchState.statuses.filter(status => status === 'done' || status === 'error').length;
-  batchStatus.textContent = '';
-  batchCapabilityHint.hidden = supportsFolderWrite;
-  batchFolderBtn.hidden = !supportsFolderWrite;
-  renderBatchFolderName();
-  renderBatchFiles();
-  updateBatchControls();
-  batchModal.showModal();
-  if (!files.length) batchStatus.textContent = t('ui.batchNoFiles');
-  else if (batchState.directory) {
-    batchStatus.textContent = batchText('ui.batchReady', { count: files.length });
+batchEngineSelect.addEventListener('change', () => {
+  updateBatchEngineHint();
+  updateBatchVoiceControl();
+});
+batchLangSelect.addEventListener('change', () => {
+  const localOption = batchEngineSelect.querySelector('option[value="local"]');
+  const supportsLocalLanguage = ['vi', 'en'].includes(batchLangSelect.value);
+  localOption.disabled = !supportsLocalLanguage;
+  if (!supportsLocalLanguage && batchEngineSelect.value === 'local') {
+    batchEngineSelect.value = 'server';
+    batchStatus.textContent = t('ui.batchLocalUnsupported');
   }
-}
-
-document.getElementById('batchConvertBtn').addEventListener('click', openBatchModal);
-
-batchEngineSelect.addEventListener('change', updateBatchEngineHint);
+  updateBatchEngineHint();
+  if (batchEngineSelect.value === 'server') loadBatchVoices();
+});
 uiLangEl.addEventListener('change', updateBatchEngineHint);
+uiLangEl.addEventListener('change', () => {
+  renderBatchFiles();
+  renderBatchFolderName();
+});
 updateBatchEngineHint();
+updateBatchVoiceControl();
 
 batchFilesBtn.addEventListener('click', () => batchFileInput.click());
+
+async function readBatchTextFile(file) {
+  if (typeof file.text === 'function') return file.text();
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+    reader.onerror = () => reject(reader.error || new Error('Could not read the selected file'));
+    reader.onabort = () => reject(new Error('Reading the selected file was interrupted'));
+    reader.readAsText(file);
+  });
+}
 
 batchFileInput.addEventListener('change', async () => {
   const selectedFiles = Array.from(batchFileInput.files || []);
   batchFileInput.value = '';
   if (!selectedFiles.length) return;
-  try {
-    const result = await window.addTextFiles(selectedFiles);
-    if (result.errors.length) {
-      batchStatus.textContent = batchText('ui.batchError', {
-        message: result.errors.join('; '),
-      });
-    } else if (result.added) {
-      batchStatus.textContent = batchText('ui.batchAddedFiles', { count: files.length });
+  const errors = [];
+  batchStatus.textContent = t('ui.reading') + selectedFiles.length + t('ui.files');
+  for (const file of selectedFiles) {
+    if (!/\.(txt|md)$/i.test(file.name)) {
+      errors.push(t('ui.batchInvalidFile').replace('{name}', file.name));
+      continue;
     }
-  } catch (error) {
-    batchStatus.textContent = batchText('ui.batchError', {
-      message: error instanceof Error ? error.message : String(error),
-    });
+    try {
+      const text = await readBatchTextFile(file);
+      batchState.files.push({ name: file.name, text });
+      batchState.statuses.push('pending');
+    } catch (error) {
+      errors.push(t('ui.fileReadError') + file.name + ': '
+        + (error instanceof Error ? error.message : String(error)));
+    }
   }
-});
-
-window.addEventListener('playlistfileschange', event => {
-  if (Number.isInteger(event.detail?.removedIndex)) {
-    batchState.statuses.splice(event.detail.removedIndex, 1);
-  }
-  if (event.detail?.cleared) batchState.statuses = [];
-  batchState.statuses = files.map((_, index) => batchState.statuses[index] || 'pending');
-  batchProgress.max = Math.max(files.length, 1);
-  batchProgress.value = batchState.statuses.filter(status => status === 'done' || status === 'error').length;
+  batchProgress.max = Math.max(batchState.files.length, 1);
   renderBatchFiles();
   updateBatchControls();
+  if (errors.length) batchStatus.textContent = errors.join('; ');
+  else batchStatus.textContent = batchText('ui.batchAddedFiles', { count: batchState.files.length });
 });
 
 batchFolderBtn.addEventListener('click', async () => {
@@ -227,8 +339,8 @@ batchFolderBtn.addEventListener('click', async () => {
     batchStatus.textContent = batchText('ui.batchFolderSelected', {
       name: batchState.directory.name,
     });
-    if (files.length) {
-      batchStatus.textContent += ' ' + batchText('ui.batchReady', { count: files.length });
+    if (batchState.files.length) {
+      batchStatus.textContent += ' ' + batchText('ui.batchReady', { count: batchState.files.length });
     }
     updateBatchControls();
   } catch (error) {
@@ -306,7 +418,7 @@ function updateModelLoadingStatus(progress) {
 }
 
 batchStartBtn.addEventListener('click', async () => {
-  if (!files.length) {
+  if (!batchState.files.length) {
     batchStatus.textContent = t('ui.batchNoFiles');
     return;
   }
@@ -315,8 +427,8 @@ batchStartBtn.addEventListener('click', async () => {
     return;
   }
 
-  const batchFiles = files.map(file => ({ name: file.name, text: file.text }));
-  const language = langEl.value;
+  const batchFiles = batchState.files.map(file => ({ name: file.name, text: file.text }));
+  const language = batchLangSelect.value;
   const engine = batchEngineSelect.value;
   const directory = batchState.directory;
   const reservedNames = new Set();
@@ -387,7 +499,7 @@ batchStartBtn.addEventListener('click', async () => {
           body: JSON.stringify({
             text: file.text,
             lang: language,
-            voice: '',
+            voice: batchVoiceSelect.value,
             rate: '+0%',
             pitch: '+0Hz',
             volume: '+0%',
@@ -478,20 +590,6 @@ batchCancelBtn.addEventListener('click', () => {
   batchState.cancelRequested = true;
   batchStatus.textContent = t('ui.batchCancelPending');
   updateBatchControls();
-});
-
-function closeBatchModal() {
-  if (!batchState.running) batchModal.close();
-}
-
-batchCloseBtn.addEventListener('click', closeBatchModal);
-batchModal.addEventListener('cancel', event => {
-  if (batchState.running) {
-    event.preventDefault();
-    batchState.cancelRequested = true;
-    batchStatus.textContent = t('ui.batchCancelPending');
-    updateBatchControls();
-  }
 });
 
 uiLangEl.addEventListener('change', renderBatchFiles);

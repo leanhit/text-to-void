@@ -23,15 +23,14 @@
       <option value="en">English</option>
     </select>
   </div>
+  <nav class="tool-tabs" role="tablist" aria-label="Công cụ">
+    <button id="readerTab" class="tool-tab active" type="button" role="tab" aria-selected="true" aria-controls="readerPanel" data-i18n="ui.readerTab">Đọc văn bản</button>
+    <button id="batchTab" class="tool-tab" type="button" role="tab" aria-selected="false" aria-controls="batchPanel" tabindex="-1" data-i18n="ui.batchTab">Chuyển đổi hàng loạt</button>
+  </nav>
+  <section id="readerPanel" class="tool-panel" role="tabpanel" aria-labelledby="readerTab">
   <div id="fileList"></div>
 
   <div class="controls">
-    <label data-i18n-title="ui.engineTip"><span data-i18n="ui.engine">Движок</span>
-      <select id="engine">
-        <option value="server" data-i18n="ui.serverEngine">Онлайн (сервер)</option>
-        <option value="local" data-i18n="ui.localEngine">На этом устройстве</option>
-      </select>
-    </label>
     <label><span data-i18n="ui.lang">Ngôn ngữ</span>
       <select id="lang">
         <option value="vi">Tiếng Việt</option>
@@ -67,7 +66,6 @@
 
   <div class="controls">
     <button id="fileBtn" data-i18n-title="ui.fileBtn" title="Chọn tệp .txt hoặc .md (có thể chọn nhiều)">📂</button>
-    <button id="batchConvertBtn" data-i18n-title="ui.batchConvert" data-i18n-aria="ui.batchConvert" title="Chuyển đổi hàng loạt" aria-label="Chuyển đổi hàng loạt" style="display:none">🔄</button>
     <button id="clearBtn" data-i18n-title="ui.clearBtn" title="Xóa danh sách" style="display:none">🗑</button>
     <button id="downloadBtn" data-i18n-title="ui.download" title="Tải MP3">⬇️</button>
     <input type="file" id="fileInput" accept=".txt,.md,text/plain" multiple hidden>
@@ -83,41 +81,55 @@
 
   <audio id="player" style="display:none"></audio>
   <p class="hint" id="serverHint" data-i18n-html="ui.hint">Giọng neural Microsoft Edge — cần kết nối internet. Chạy server bằng: <code>node server.js</code></p>
-  <p class="hint" id="localHint" data-i18n-html="ui.localHint" style="display:none"></p>
 
-  <div class="footer">
-    <div id="donateArea">
-      <div data-i18n="ui.footerTitle">Ủng hộ tác giả</div>
-      <img class="qr" id="qrImg" alt="QR" style="display:none">
-      <a id="donateLink" href="#" target="_blank" rel="noopener" style="display:none" data-i18n="ui.donateLink">Ủng hộ ngay</a>
-      <div class="hint-line" id="donateHint" data-i18n="ui.donateHint">Quét mã QR để ủng hộ dự án</div>
-    </div>
-    <div class="hint-line visit-counter"><span data-i18n="ui.visits">Lượt truy cập:</span> <span id="visitCount">__VISIT_COUNT__</span></div>
-  </div>
-</div>
+</section>
 
-<dialog id="batchModal" class="batch-modal" aria-labelledby="batchTitle">
+<section id="batchPanel" class="tool-panel batch-panel" role="tabpanel" aria-labelledby="batchTab" hidden>
   <div class="batch-modal-content">
     <div class="batch-modal-header">
       <h2 id="batchTitle" data-i18n="ui.batchTitle">Chuyển đổi hàng loạt sang MP3</h2>
-      <button id="batchCloseBtn" class="nav" type="button" data-i18n-title="ui.batchClose" data-i18n-aria="ui.batchClose" title="Đóng" aria-label="Đóng">✕</button>
     </div>
     <p class="hint" data-i18n="ui.batchIntro">Tạo lần lượt MP3 cho các tệp đã chọn và lưu trực tiếp vào thư mục trên máy bạn.</p>
-    <label class="batch-engine-row">
-      <span data-i18n="ui.batchEngine">Bộ máy chuyển đổi</span>
-      <select id="batchEngine">
-        <option value="local" data-i18n="ui.batchLocalEngine">Trên thiết bị (riêng tư)</option>
-        <option value="server" data-i18n="ui.batchServerEngine">Microsoft Edge TTS qua server</option>
-      </select>
-    </label>
-    <p id="batchEngineHint" class="hint" data-i18n="ui.batchLocalPrivacy">Văn bản được xử lý trong trình duyệt và không gửi lên server.</p>
-    <div class="batch-file-actions">
-      <button id="batchFilesBtn" type="button" data-i18n="ui.batchChooseFiles">Chọn tệp .txt hoặc .md</button>
-      <input type="file" id="batchFileInput" accept=".txt,.md,text/plain" multiple hidden>
+    <div class="batch-conversion-options">
+      <label class="batch-engine-row">
+        <span data-i18n="ui.batchEngine">Bộ máy chuyển đổi</span>
+        <select id="batchEngine">
+          <option value="local" data-i18n="ui.batchLocalEngine">Trên thiết bị (riêng tư - chậm)</option>
+          <option value="server" data-i18n="ui.batchServerEngine">Microsoft Edge TTS qua server</option>
+        </select>
+      </label>
+      <label class="batch-language-row">
+        <span data-i18n="ui.batchLanguage">Ngôn ngữ chuyển đổi</span>
+        <select id="batchLang">
+          <option value="vi">Tiếng Việt</option>
+          <option value="en">English</option>
+          <option value="zh-CN">中文</option>
+          <option value="ja">日本語</option>
+          <option value="ko">한국어</option>
+          <option value="fr">Français</option>
+          <option value="de">Deutsch</option>
+          <option value="es">Español</option>
+          <option value="ru">Русский</option>
+          <option value="th">ไทย</option>
+        </select>
+      </label>
+      <label id="batchVoiceControl" class="batch-voice-row">
+        <span data-i18n="ui.voice">Giọng đọc</span>
+        <select id="batchVoice" aria-describedby="batchEngineHint">
+          <option value="" data-i18n="ui.batchVoiceLoading">Đang tải danh sách giọng...</option>
+        </select>
+      </label>
     </div>
-    <div class="batch-folder-row">
-      <button id="batchFolderBtn" type="button" data-i18n="ui.batchChooseFolder">Chọn thư mục lưu</button>
-      <span id="batchFolderName" class="hint batch-folder-name" data-i18n="ui.batchNoFolder" aria-live="polite">Chưa chọn thư mục</span>
+    <p id="batchEngineHint" class="hint" data-i18n="ui.batchLocalPrivacy">Văn bản được xử lý trong trình duyệt và không gửi lên server.</p>
+    <div class="batch-input-actions">
+      <div class="batch-file-actions">
+        <button id="batchFilesBtn" type="button" data-i18n="ui.batchChooseFiles">Chọn tệp .txt hoặc .md</button>
+        <input type="file" id="batchFileInput" accept=".txt,.md,text/plain" multiple hidden>
+      </div>
+      <div class="batch-folder-row">
+        <button id="batchFolderBtn" type="button" data-i18n="ui.batchChooseFolder">Chọn thư mục lưu</button>
+        <span id="batchFolderName" class="hint batch-folder-name" data-i18n="ui.batchNoFolder" aria-live="polite">Chưa chọn thư mục</span>
+      </div>
     </div>
     <p id="batchCapabilityHint" class="hint" data-i18n="ui.batchUnsupported" hidden></p>
     <div id="batchFileList" class="batch-file-list" aria-live="polite"></div>
@@ -128,7 +140,17 @@
       <button id="batchStartBtn" class="primary" type="button" data-i18n-title="ui.batchStart" data-i18n-aria="ui.batchStart" title="Bắt đầu chuyển đổi" aria-label="Bắt đầu chuyển đổi" disabled>🔄</button>
     </div>
   </div>
-</dialog>
+</section>
+<div class="footer">
+  <div id="donateArea">
+    <div data-i18n="ui.footerTitle">Ủng hộ tác giả</div>
+    <img class="qr" id="qrImg" alt="QR" style="display:none">
+    <a id="donateLink" href="#" target="_blank" rel="noopener" style="display:none" data-i18n="ui.donateLink">Ủng hộ ngay</a>
+    <div class="hint-line" id="donateHint" data-i18n="ui.donateHint">Quét mã QR để ủng hộ dự án</div>
+  </div>
+  <div class="hint-line visit-counter"><span data-i18n="ui.visits">Lượt truy cập:</span> <span id="visitCount">__VISIT_COUNT__</span></div>
+</div>
+</div>
 
 <script src="/frontend/scripts/app.js" defer></script>
 <script src="/frontend/scripts/batch-convert.js" defer></script>

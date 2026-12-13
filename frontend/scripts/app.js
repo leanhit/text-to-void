@@ -1,6 +1,6 @@
 const textEl = document.getElementById('text');
 const langEl = document.getElementById('lang');
-const engineEl = document.getElementById('engine');
+const readerEngine = 'server';
 const voiceEl = document.getElementById('voice');
 const rateEl = document.getElementById('rate');
 const volumeEl = document.getElementById('volume');
@@ -15,7 +15,6 @@ const fileInput = document.getElementById('fileInput');
 const fileBtn = document.getElementById('fileBtn');
 const clearBtn = document.getElementById('clearBtn');
 const downloadBtn = document.getElementById('downloadBtn');
-const batchConvertBtn = document.getElementById('batchConvertBtn');
 const fileListEl = document.getElementById('fileList');
 const uiLangEl = document.getElementById('uiLang');
 
@@ -23,8 +22,8 @@ const uiLangEl = document.getElementById('uiLang');
 const I18N = {
   vi: {
     'ui.title': 'Trình Đọc Văn Bản',
-    'ui.engine': 'Chế độ tạo giọng', 'ui.engineTip': 'Trực tuyến: tạo giọng trên máy chủ.\nTrên máy bạn: xử lý văn bản cục bộ, giảm tải máy chủ và không gửi văn bản lên máy chủ.\nLần đầu tải mô hình (~38 MB/ngôn ngữ) có thể chậm.',
-    'ui.serverEngine': 'Trực tuyến (máy chủ)', 'ui.localEngine': 'Trên thiết bị này',
+    'ui.readerTab': 'Đọc văn bản',
+    'ui.batchTab': 'Chuyển đổi hàng loạt',
     'ui.lang': 'Ngôn ngữ', 'ui.voice': 'Giọng đọc', 'ui.rate': 'Tốc độ', 'ui.vol': 'Âm lượng',
     'ui.prev': 'File trước', 'ui.play': 'Phát', 'ui.replay': 'Phát lại', 'ui.pause': 'Tạm dừng',
     'ui.stop': 'Dừng', 'ui.next': 'File sau',
@@ -34,10 +33,13 @@ const I18N = {
     'ui.batchTitle': 'Chuyển đổi hàng loạt sang MP3',
     'ui.batchIntro': 'Tạo lần lượt MP3 cho các tệp đã chọn và lưu trực tiếp vào thư mục trên máy bạn.',
     'ui.batchEngine': 'Bộ máy chuyển đổi',
-    'ui.batchLocalEngine': 'Trên thiết bị (riêng tư)',
+    'ui.batchLanguage': 'Ngôn ngữ chuyển đổi',
+    'ui.batchVoiceLoading': 'Đang tải danh sách giọng...',
+    'ui.batchLocalEngine': 'Trên thiết bị (riêng tư - chậm)',
     'ui.batchServerEngine': 'Microsoft Edge TTS qua server',
     'ui.batchLocalPrivacy': 'Văn bản được xử lý trong trình duyệt và không gửi lên server.',
     'ui.batchServerPrivacy': 'Văn bản sẽ được gửi tới server và Microsoft Edge TTS. Nếu Edge TTS lỗi, server có thể dùng Google TTS dự phòng.',
+    'ui.batchLocalUnsupported': 'Chế độ trên thiết bị hiện chỉ hỗ trợ tiếng Việt và tiếng Anh. Đã chuyển sang Edge TTS qua server.',
     'ui.batchChooseFiles': 'Chọn tệp .txt hoặc .md',
     'ui.batchChooseFolder': 'Chọn thư mục lưu',
     'ui.batchNoFolder': 'Chưa chọn thư mục',
@@ -96,8 +98,8 @@ const I18N = {
   },
   en: {
     'ui.title': 'Text to Speech',
-    'ui.engine': 'Speech engine', 'ui.engineTip': 'Online: generated on the server.\nOn your device: text is processed locally, reducing server load and keeping it off the server.\nThe first model download (~38 MB per language) may take a while.',
-    'ui.serverEngine': 'Online (server)', 'ui.localEngine': 'On this device',
+    'ui.readerTab': 'Read text',
+    'ui.batchTab': 'Batch convert',
     'ui.lang': 'Language', 'ui.voice': 'Voice', 'ui.rate': 'Speed', 'ui.vol': 'Volume',
     'ui.prev': 'Previous file', 'ui.play': 'Play', 'ui.replay': 'Play again', 'ui.pause': 'Pause',
     'ui.stop': 'Stop', 'ui.next': 'Next file',
@@ -107,10 +109,13 @@ const I18N = {
     'ui.batchTitle': 'Batch convert to MP3',
     'ui.batchIntro': 'Generate MP3s one at a time and save them directly to a folder on your device.',
     'ui.batchEngine': 'Conversion engine',
-    'ui.batchLocalEngine': 'On this device (private)',
+    'ui.batchLanguage': 'Conversion language',
+    'ui.batchVoiceLoading': 'Loading voices...',
+    'ui.batchLocalEngine': 'On this device (private - slow)',
     'ui.batchServerEngine': 'Microsoft Edge TTS via server',
     'ui.batchLocalPrivacy': 'Text is processed in your browser and is not sent to the server.',
     'ui.batchServerPrivacy': 'Text is sent to the app server and Microsoft Edge TTS. If Edge TTS fails, the server may use Google TTS as a fallback.',
+    'ui.batchLocalUnsupported': 'On-device mode currently supports Vietnamese and English only. Switched to Edge TTS via server.',
     'ui.batchChooseFiles': 'Choose .txt or .md files',
     'ui.batchChooseFolder': 'Choose output folder',
     'ui.batchNoFolder': 'No folder selected',
@@ -211,9 +216,9 @@ let lameJsPromise = null;
 
 function audioConfigKey() {
   return JSON.stringify({
-    engine: engineEl.value,
+    engine: readerEngine,
     lang: langEl.value,
-    voice: engineEl.value === 'server' ? voiceEl.value : '',
+    voice: voiceEl.value,
   });
 }
 
@@ -456,27 +461,7 @@ fileInput.onchange = async (e) => {
 };
 
 // ---------- Giọng đọc ----------
-function updateEngineMode() {
-  const localOption = engineEl.querySelector('option[value="local"]');
-  const supportsLocal = !!LOCAL_MODEL_IDS[langEl.value];
-  localOption.disabled = !supportsLocal;
-  if (engineEl.value === 'local' && !supportsLocal) {
-    engineEl.value = 'server';
-    statusEl.textContent = t('ui.localUnsupported');
-  }
-  const isLocal = engineEl.value === 'local';
-  batchConvertBtn.style.display = isLocal ? '' : 'none';
-  voiceEl.disabled = isLocal;
-  document.getElementById('serverHint').style.display = isLocal ? 'none' : '';
-  document.getElementById('localHint').style.display = isLocal ? '' : 'none';
-  if (isLocal) {
-    voiceEl.innerHTML = '<option value="">' + t('ui.localVoice') + '</option>';
-  }
-}
-
 async function loadVoices() {
-  updateEngineMode();
-  if (engineEl.value === 'local') return;
   try {
     const res = await fetch('/voices');
     const voices = await res.json();
@@ -495,7 +480,6 @@ async function loadVoices() {
   }
 }
 langEl.addEventListener('change', loadVoices);
-engineEl.addEventListener('change', loadVoices);
 
 function onPlaybackEnded() {
   setPlayIcon(false);
@@ -653,7 +637,7 @@ function prefetchNext() {
   if (!f || isFileAudioCurrent(f, config, text) || f.prefetching) return;
   f.prefetching = true;
   f.prefetchConfig = config;
-  const audioPromise = engineEl.value === 'local'
+  const audioPromise = readerEngine === 'local'
     ? createLocalMp3(text, langEl.value, { background: true })
     : fetch('/tts', {
     method: 'POST',
@@ -706,7 +690,7 @@ async function downloadAudio() {
     }
 
     if (!blob) {
-      if (engineEl.value === 'local') {
+      if (readerEngine === 'local') {
         blob = await createLocalMp3(text);
       } else {
         const res = await fetch('/tts', {
@@ -1023,7 +1007,7 @@ async function play() {
   currentAudioBlob = null;
 
   try {
-    if (engineEl.value === 'local') {
+    if (readerEngine === 'local') {
       const blob = await createLocalMp3(text);
       storeGeneratedAudio(blob, config, text);
       if (currentUrl) URL.revokeObjectURL(currentUrl);
