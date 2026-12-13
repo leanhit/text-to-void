@@ -1,159 +1,6 @@
-<!DOCTYPE html>
-<html lang="vi">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Text to Speech</title>
-<style>
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  body {
-    font-family: "Segoe UI", Arial, sans-serif;
-    background: #1e1e2e; color: #cdd6f4;
-    min-height: 100vh; display: flex; justify-content: center;
-    padding: 24px;
-  }
-  .app { width: 100%; max-width: 720px; }
-  .header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; gap: 12px; }
-  .header h1 { margin-bottom: 0; font-size: 1.5rem; color: #89b4fa; }
-  .header select { padding: 6px 10px; font-size: 13px; }
-  textarea {
-    width: 100%; height: 280px; resize: vertical;
-    background: #313244; color: #cdd6f4;
-    border: 1px solid #45475a; border-radius: 8px;
-    padding: 12px; font-size: 15px; line-height: 1.5;
-  }
-  textarea:focus { outline: none; border-color: #89b4fa; }
-  .controls {
-    display: flex; flex-wrap: wrap; gap: 12px; align-items: center;
-    margin: 16px 0;
-  }
-  select, button {
-    background: #313244; color: #cdd6f4;
-    border: 1px solid #45475a; border-radius: 8px;
-    padding: 8px 14px; font-size: 14px; cursor: pointer;
-  }
-  select:focus, button:hover { border-color: #89b4fa; }
-  button.primary { background: #89b4fa; color: #1e1e2e; font-weight: 600; border: none; }
-  button.primary:hover { background: #b4befe; }
-  button.danger { border-color: #f38ba8; color: #f38ba8; }
-  button.danger:hover { background: #f38ba8; color: #1e1e2e; }
-  button.nav { padding: 8px 12px; }
-  button:disabled { opacity: .5; cursor: not-allowed; }
-  label { font-size: 13px; color: #a6adc8; display: flex; flex-direction: column; gap: 4px; }
-  input[type=range] { width: 110px; }
-  .hint { font-size: 12px; color: #6c7086; margin-top: 8px; }
-  #status { font-size: 13px; color: #a6adc8; }
-  .footer {
-    margin-top: 28px; padding-top: 16px; border-top: 1px solid #45475a;
-    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
-    align-items: center; justify-items: center; gap: 16px;
-    text-align: center; font-size: 13px; color: #6c7086;
-  }
-  .footer #donateArea { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; }
-  .footer .qr { width: 120px; height: 120px; margin: 0; display: block; background: #fff; padding: 6px; border-radius: 8px; flex: 0 0 auto; }
-  .footer a { color: #89b4fa; }
-  .footer .hint-line { margin-top: 6px; }
-  .footer #donateHint { margin-top: 0; }
-  .footer .visit-counter { align-self: start; justify-self: stretch; margin-top: 0; font-size: 18px; color: #cdd6f4; font-weight: 600; white-space: nowrap; }
-  @media (max-width: 600px) {
-    .footer { overflow-x: auto; }
-    .footer .qr { width: 100px; height: 100px; }
-  }
-  #fileList {
-    margin-top: 8px; max-height: 180px; overflow-y: auto;
-    border: 1px solid #45475a; border-radius: 8px;
-    background: #181825;
-  }
-  #fileList:empty { display: none; }
-  .file-item {
-    padding: 8px 12px; font-size: 14px; cursor: pointer;
-    border-bottom: 1px solid #313244;
-    display: flex; justify-content: space-between; align-items: center;
-  }
-  .file-item:hover { background: #313244; }
-  .file-item.active { background: #313244; color: #89b4fa; border-left: 3px solid #89b4fa; }
-  .file-item .fname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .file-item .fsize { color: #6c7086; font-size: 12px; margin-left: 8px; white-space: nowrap; }
-  .file-item .fdur { color: #6c7086; font-size: 12px; margin-left: 8px; white-space: nowrap; }
-</style>
-</head>
-<body>
-<div class="app">
-  <div class="header">
-    <h1 data-i18n="ui.title">Trình Đọc Văn Bản</h1>
-    <select id="uiLang">
-      <option value="vi">Tiếng Việt</option>
-      <option value="en">English</option>
-    </select>
-  </div>
-  <div id="fileList"></div>
-
-  <div class="controls">
-    <label><span data-i18n="ui.lang">Ngôn ngữ</span>
-      <select id="lang">
-        <option value="vi">Tiếng Việt</option>
-        <option value="en">English</option>
-        <option value="zh-CN"> (Trung)</option>
-        <option value="ja"> (Nhật)</option>
-        <option value="ko">한국어 (Hàn)</option>
-        <option value="fr">Français</option>
-        <option value="de">Deutsch</option>
-        <option value="es">Español</option>
-        <option value="ru"> (Nga)</option>
-        <option value="th">ไทย</option>
-      </select>
-    </label>
-    <label><span data-i18n="ui.voice">Giọng đọc</span>
-      <select id="voice"></select>
-    </label>
-  </div>
-
-  <div class="controls">
-    <button class="nav" id="prevBtn" data-i18n-title="ui.prev" title="File trước">⏮</button>
-    <button class="primary" id="playBtn" data-i18n-title="ui.play" title="Phát">▶</button>
-    <button class="danger" id="stopBtn" data-i18n-title="ui.stop" title="Dừng">⏹</button>
-    <button class="nav" id="nextBtn" data-i18n-title="ui.next" title="File sau">⏭</button>
-    <span id="status"></span>
-  </div>
-
-  <div class="controls" id="seekRow">
-    <span id="curTime" style="font-size:12px;color:#6c7086;min-width:36px">0:00</span>
-    <input type="range" id="seek" min="0" max="1000" value="0" style="width:320px">
-    <span id="totTime" style="font-size:12px;color:#6c7086;min-width:36px">0:00</span>
-  </div>
-
-  <div class="controls">
-    <button id="fileBtn" data-i18n-title="ui.fileBtn" title="Chọn file .txt (có thể chọn nhiều)">📂</button>
-    <button id="clearBtn" data-i18n-title="ui.clearBtn" title="Xóa danh sách" style="display:none">🗑</button>
-    <button id="downloadBtn" data-i18n-title="ui.download" title="Tải MP3">⬇️</button>
-    <input type="file" id="fileInput" accept=".txt" multiple hidden>
-    <label><span style="white-space:nowrap"><span data-i18n="ui.rate">Tốc độ</span> <span id="rateVal">1.0</span>x</span>
-      <input type="range" id="rate" min="0.5" max="2" step="0.1" value="1">
-    </label>
-    <label><span data-i18n="ui.vol">Âm lượng</span>
-      <input type="range" id="volume" min="0" max="1" step="0.05" value="1">
-    </label>
-  </div>
-
-  <textarea id="text" data-i18n-ph="ui.ph" placeholder="Nhập hoặc dán văn bản vào đây..."></textarea>
-
-  <audio id="player" style="display:none"></audio>
-  <p class="hint" data-i18n-html="ui.hint">Giọng neural Microsoft Edge — cần kết nối internet. Chạy server bằng: <code>node server.js</code></p>
-
-  <div class="footer">
-    <div id="donateArea">
-      <div data-i18n="ui.footerTitle">Ủng hộ tác giả</div>
-      <img class="qr" id="qrImg" alt="QR" style="display:none">
-      <a id="donateLink" href="#" target="_blank" rel="noopener" style="display:none" data-i18n="ui.donateLink">Ủng hộ ngay</a>
-      <div class="hint-line" id="donateHint" data-i18n="ui.donateHint">Quét mã QR để ủng hộ dự án</div>
-    </div>
-    <div class="hint-line visit-counter"><span data-i18n="ui.visits">Lượt truy cập:</span> <span id="visitCount">__VISIT_COUNT__</span></div>
-  </div>
-</div>
-
-<script>
 const textEl = document.getElementById('text');
 const langEl = document.getElementById('lang');
+const engineEl = document.getElementById('engine');
 const voiceEl = document.getElementById('voice');
 const rateEl = document.getElementById('rate');
 const volumeEl = document.getElementById('volume');
@@ -168,6 +15,7 @@ const fileInput = document.getElementById('fileInput');
 const fileBtn = document.getElementById('fileBtn');
 const clearBtn = document.getElementById('clearBtn');
 const downloadBtn = document.getElementById('downloadBtn');
+const batchConvertBtn = document.getElementById('batchConvertBtn');
 const fileListEl = document.getElementById('fileList');
 const uiLangEl = document.getElementById('uiLang');
 
@@ -175,13 +23,64 @@ const uiLangEl = document.getElementById('uiLang');
 const I18N = {
   vi: {
     'ui.title': 'Trình Đọc Văn Bản',
+    'ui.engine': 'Chế độ tạo giọng', 'ui.engineTip': 'Trực tuyến: tạo giọng trên máy chủ.\nTrên máy bạn: xử lý văn bản cục bộ, giảm tải máy chủ và không gửi văn bản lên máy chủ.\nLần đầu tải mô hình (~38 MB/ngôn ngữ) có thể chậm.',
+    'ui.serverEngine': 'Trực tuyến (máy chủ)', 'ui.localEngine': 'Trên thiết bị này',
     'ui.lang': 'Ngôn ngữ', 'ui.voice': 'Giọng đọc', 'ui.rate': 'Tốc độ', 'ui.vol': 'Âm lượng',
     'ui.prev': 'File trước', 'ui.play': 'Phát', 'ui.replay': 'Phát lại', 'ui.pause': 'Tạm dừng',
     'ui.stop': 'Dừng', 'ui.next': 'File sau',
-    'ui.fileBtn': 'Chọn file .txt (có thể chọn nhiều)', 'ui.clearBtn': 'Xóa danh sách',
+    'ui.fileBtn': 'Chọn tệp .txt hoặc .md (có thể chọn nhiều)', 'ui.clearBtn': 'Xóa danh sách',
     'ui.download': 'Tải MP3', 'ui.downloading': 'Đang tải xuống...', 'ui.downloadReady': 'Đã tải MP3.',
+    'ui.batchConvert': 'Chuyển đổi hàng loạt',
+    'ui.batchTitle': 'Chuyển đổi hàng loạt sang MP3',
+    'ui.batchIntro': 'Tạo lần lượt MP3 cho các tệp đã chọn và lưu trực tiếp vào thư mục trên máy bạn.',
+    'ui.batchEngine': 'Bộ máy chuyển đổi',
+    'ui.batchLocalEngine': 'Trên thiết bị (riêng tư)',
+    'ui.batchServerEngine': 'Microsoft Edge TTS qua server',
+    'ui.batchLocalPrivacy': 'Văn bản được xử lý trong trình duyệt và không gửi lên server.',
+    'ui.batchServerPrivacy': 'Văn bản sẽ được gửi tới server và Microsoft Edge TTS. Nếu Edge TTS lỗi, server có thể dùng Google TTS dự phòng.',
+    'ui.batchChooseFiles': 'Chọn tệp .txt hoặc .md',
+    'ui.batchChooseFolder': 'Chọn thư mục lưu',
+    'ui.batchNoFolder': 'Chưa chọn thư mục',
+    'ui.batchFolderSelected': 'Thư mục output: {name}',
+    'ui.batchUnsupported': 'Trình duyệt này chưa hỗ trợ lưu trực tiếp vào thư mục. Hãy dùng Chrome hoặc Edge.',
+    'ui.batchNoFiles': 'Hãy chọn một hoặc nhiều tệp .txt hoặc .md trước.',
+    'ui.batchNoFilesInModal': 'Chưa có tệp nào. Hãy chọn tệp .txt hoặc .md ở nút phía trên.',
+    'ui.batchRemoveFile': 'Xóa tệp khỏi danh sách',
+    'ui.batchAddedFiles': 'Đã chọn {count} tệp.',
+    'ui.batchInvalidFile': 'Chỉ hỗ trợ tệp .txt hoặc .md: {name}',
+    'ui.fileReadError': 'Không đọc được tệp: ',
+    'ui.batchStart': 'Bắt đầu chuyển đổi',
+    'ui.batchCancelWork': 'Hủy chuyển đổi',
+    'ui.batchCancelPending': 'Sẽ hủy sau khi tác vụ hiện tại hoàn tất.',
+    'ui.batchEmptyFile': 'Tệp không có nội dung.',
+    'ui.batchClose': 'Đóng',
+    'ui.batchPickFolderFirst': 'Hãy chọn thư mục lưu trước.',
+    'ui.batchReady': 'Đã chọn {count} tệp. Sẵn sàng chuyển đổi.',
+    'ui.batchProcessing': 'Đang chuyển đổi {current}/{total}: {name}',
+    'ui.batchLoadingModel': 'Đang tải mô hình giọng đọc...',
+    'ui.batchPreparingWorker': 'Đang khởi tạo mô hình trên thiết bị. Lần đầu có thể cần thời gian tải mô hình...',
+    'ui.batchServerProcessing': 'Đang tạo giọng qua server bằng Microsoft Edge TTS: {name} — đã chạy {elapsed}.',
+    'ui.batchGeneratingChunk': 'Đang tạo giọng đoạn {current}/{total} — đã chạy {elapsed}.',
+    'ui.batchEncoding': 'Đang mã hóa MP3 — đã chạy {elapsed}.',
+    'ui.batchChunkProgress': 'Đang tạo đoạn {current}/{total}',
+    'ui.batchSaved': 'Đã lưu {name}',
+    'ui.batchCancelled': 'Đã hủy. Không xử lý thêm tệp nào.',
+    'ui.batchFinished': 'Hoàn tất: {success}/{total} tệp đã lưu.',
+    'ui.batchFinishedErrors': 'Hoàn tất: {success}/{total} tệp đã lưu, {errors} tệp lỗi.',
+    'ui.batchError': 'Lỗi: {message}',
+    'ui.batchPending': 'Đang chờ',
+    'ui.batchActive': 'Đang xử lý',
+    'ui.batchDone': 'Đã lưu',
+    'ui.batchFailed': 'Lỗi',
+    'ui.batchCancelledFile': 'Đã hủy',
+    'ui.batchFolderPermission': 'Không có quyền ghi vào thư mục đã chọn. Hãy chọn lại thư mục và cấp quyền.',
     'ui.ph': 'Nhập hoặc dán văn bản vào đây...',
     'ui.hint': 'Giọng neural Microsoft Edge — cần kết nối internet. Chạy server bằng: <code>node server.js</code>',
+    'ui.localHint': 'Chạy ngay trên thiết bị để giảm tải máy chủ. Quyền riêng tư: văn bản được xử lý trong trình duyệt và không gửi lên máy chủ. Tải mô hình lần đầu khoảng 38 MB cho mỗi ngôn ngữ. Mô hình ONNX MMS của Xenova: <a href="https://huggingface.co/Xenova/mms-tts-vie" target="_blank" rel="noopener">tiếng Việt</a>, <a href="https://huggingface.co/Xenova/mms-tts-eng" target="_blank" rel="noopener">tiếng Anh</a>, giấy phép <a href="https://creativecommons.org/licenses/by-nc/4.0/" target="_blank" rel="noopener">CC BY-NC 4.0 (chỉ phi thương mại)</a>. Runtime <a href="/node_modules/@huggingface/transformers/LICENSE" target="_blank" rel="noopener">Transformers.js (Apache-2.0)</a>; mã hóa MP3 <a href="https://github.com/zhuker/lamejs" target="_blank" rel="noopener">LAME.js (LGPL-3.0)</a>.',
+    'ui.localLoading': 'Đang tải mô hình giọng đọc: ',
+    'ui.localGenerating': 'Đang tạo giọng trên thiết bị: ',
+    'ui.localUnsupported': 'Chế độ trên thiết bị chỉ hỗ trợ tiếng Việt và tiếng Anh.',
+    'ui.localVoice': 'Giọng MMS mặc định',
     'ui.needText': 'Hãy nhập văn bản trước.',
     'ui.generating': 'Đang tạo giọng đọc, vui lòng đợi...',
     'ui.streaming': 'Đang phát, tiếp tục tạo ',
@@ -197,13 +96,64 @@ const I18N = {
   },
   en: {
     'ui.title': 'Text to Speech',
+    'ui.engine': 'Speech engine', 'ui.engineTip': 'Online: generated on the server.\nOn your device: text is processed locally, reducing server load and keeping it off the server.\nThe first model download (~38 MB per language) may take a while.',
+    'ui.serverEngine': 'Online (server)', 'ui.localEngine': 'On this device',
     'ui.lang': 'Language', 'ui.voice': 'Voice', 'ui.rate': 'Speed', 'ui.vol': 'Volume',
     'ui.prev': 'Previous file', 'ui.play': 'Play', 'ui.replay': 'Play again', 'ui.pause': 'Pause',
     'ui.stop': 'Stop', 'ui.next': 'Next file',
-    'ui.fileBtn': 'Choose .txt files (multiple allowed)', 'ui.clearBtn': 'Clear list',
+    'ui.fileBtn': 'Choose .txt or .md files (multiple allowed)', 'ui.clearBtn': 'Clear list',
     'ui.download': 'Download MP3', 'ui.downloading': 'Downloading...', 'ui.downloadReady': 'MP3 downloaded.',
+    'ui.batchConvert': 'Batch convert',
+    'ui.batchTitle': 'Batch convert to MP3',
+    'ui.batchIntro': 'Generate MP3s one at a time and save them directly to a folder on your device.',
+    'ui.batchEngine': 'Conversion engine',
+    'ui.batchLocalEngine': 'On this device (private)',
+    'ui.batchServerEngine': 'Microsoft Edge TTS via server',
+    'ui.batchLocalPrivacy': 'Text is processed in your browser and is not sent to the server.',
+    'ui.batchServerPrivacy': 'Text is sent to the app server and Microsoft Edge TTS. If Edge TTS fails, the server may use Google TTS as a fallback.',
+    'ui.batchChooseFiles': 'Choose .txt or .md files',
+    'ui.batchChooseFolder': 'Choose output folder',
+    'ui.batchNoFolder': 'No folder selected',
+    'ui.batchFolderSelected': 'Output folder: {name}',
+    'ui.batchUnsupported': 'This browser does not support saving directly to a folder. Please use Chrome or Edge.',
+    'ui.batchNoFiles': 'Select one or more .txt or .md files first.',
+    'ui.batchNoFilesInModal': 'No files selected. Choose .txt or .md files using the button above.',
+    'ui.batchRemoveFile': 'Remove file from list',
+    'ui.batchAddedFiles': '{count} files selected.',
+    'ui.batchInvalidFile': 'Only .txt or .md files are supported: {name}',
+    'ui.fileReadError': 'Could not read file: ',
+    'ui.batchStart': 'Start conversion',
+    'ui.batchCancelWork': 'Cancel conversion',
+    'ui.batchCancelPending': 'Will stop after the current operation finishes.',
+    'ui.batchEmptyFile': 'The file is empty.',
+    'ui.batchClose': 'Close',
+    'ui.batchPickFolderFirst': 'Choose an output folder first.',
+    'ui.batchReady': '{count} files selected. Ready to convert.',
+    'ui.batchProcessing': 'Converting {current}/{total}: {name}',
+    'ui.batchLoadingModel': 'Loading speech model...',
+    'ui.batchPreparingWorker': 'Preparing the on-device model. The first download may take a while...',
+    'ui.batchServerProcessing': 'Generating speech via Microsoft Edge TTS on the server: {name} — elapsed {elapsed}.',
+    'ui.batchGeneratingChunk': 'Generating speech chunk {current}/{total} — elapsed {elapsed}.',
+    'ui.batchEncoding': 'Encoding MP3 — elapsed {elapsed}.',
+    'ui.batchChunkProgress': 'Generating chunk {current}/{total}',
+    'ui.batchSaved': 'Saved {name}',
+    'ui.batchCancelled': 'Cancelled. No further files were processed.',
+    'ui.batchFinished': 'Complete: {success}/{total} files saved.',
+    'ui.batchFinishedErrors': 'Complete: {success}/{total} files saved, {errors} failed.',
+    'ui.batchError': 'Error: {message}',
+    'ui.batchPending': 'Pending',
+    'ui.batchActive': 'Processing',
+    'ui.batchDone': 'Saved',
+    'ui.batchFailed': 'Failed',
+    'ui.batchCancelledFile': 'Cancelled',
+    'ui.batchFolderPermission': 'Cannot write to the selected folder. Choose it again and grant permission.',
     'ui.ph': 'Type or paste text here...',
     'ui.hint': 'Microsoft Edge neural voices — internet required. Run server with: <code>node server.js</code>',
+    'ui.localHint': 'Runs on your device to reduce server load. Privacy: text is processed in your browser and is not sent to the server. The first model download is about 38 MB per language. Xenova ONNX MMS models: <a href="https://huggingface.co/Xenova/mms-tts-vie" target="_blank" rel="noopener">Vietnamese</a>, <a href="https://huggingface.co/Xenova/mms-tts-eng" target="_blank" rel="noopener">English</a>, licensed <a href="https://creativecommons.org/licenses/by-nc/4.0/" target="_blank" rel="noopener">CC BY-NC 4.0 (non-commercial only)</a>. Runtime: <a href="/node_modules/@huggingface/transformers/LICENSE" target="_blank" rel="noopener">Transformers.js (Apache-2.0)</a>. MP3 encoder: <a href="https://github.com/zhuker/lamejs" target="_blank" rel="noopener">LAME.js (LGPL-3.0)</a>.',
+    'ui.localLoading': 'Loading speech model: ',
+    'ui.localGenerating': 'Generating speech on this device: ',
+    'ui.localUnsupported': 'On-device mode supports Vietnamese and English only.',
+    'ui.localVoice': 'Default MMS voice',
     'ui.needText': 'Please enter some text first.',
     'ui.generating': 'Generating voice, please wait...',
     'ui.streaming': 'Playing while generating ',
@@ -223,6 +173,7 @@ function t(k) { return (I18N[uiLang] || I18N.vi)[k] || I18N.vi[k] || k; }
 function applyI18n() {
   document.querySelectorAll('[data-i18n]').forEach(el => el.textContent = t(el.dataset.i18n));
   document.querySelectorAll('[data-i18n-title]').forEach(el => el.title = t(el.dataset['i18nTitle']));
+  document.querySelectorAll('[data-i18n-aria]').forEach(el => el.setAttribute('aria-label', t(el.dataset.i18nAria)));
   document.querySelectorAll('[data-i18n-ph]').forEach(el => el.placeholder = t(el.dataset.i18nPh));
   document.querySelectorAll('[data-i18n-html]').forEach(el => el.innerHTML = t(el.dataset.i18nHtml));
   setPlayIcon(isOnlinePlaying());
@@ -242,6 +193,8 @@ let files = [];
 let currentFile = -1;
 let currentUrl = null;
 let currentAudioBlob = null;
+let currentAudioConfig = null;
+let currentAudioText = null;
 let currentMediaSourceUrl = null;
 let activeStreamController = null;
 let streamSession = 0;
@@ -249,6 +202,49 @@ let generating = false;
 let downloading = false;
 let isStreaming = false;
 let autoNext = true;
+const LOCAL_MODEL_IDS = {
+  vi: 'Xenova/mms-tts-vie',
+  en: 'Xenova/mms-tts-eng',
+};
+const localPipelines = new Map();
+let lameJsPromise = null;
+
+function audioConfigKey() {
+  return JSON.stringify({
+    engine: engineEl.value,
+    lang: langEl.value,
+    voice: engineEl.value === 'server' ? voiceEl.value : '',
+  });
+}
+
+function isFileAudioCurrent(file, config, text) {
+  return !!file && !!file.audioUrl && file.audioConfig === config && file.audioText === text;
+}
+
+function resetStaleAudio(config, text) {
+  const file = currentFile >= 0 ? files[currentFile] : null;
+  if (file && file.audioUrl && !isFileAudioCurrent(file, config, text)) {
+    if (file.audioUrl !== currentUrl) URL.revokeObjectURL(file.audioUrl);
+    file.audioUrl = null;
+    file.audioBlob = null;
+    file.audioConfig = null;
+    file.audioText = null;
+  }
+  if (currentAudioConfig === config && currentAudioText === text) return;
+  if (isStreaming) stopPlayback();
+  if (currentUrl && currentUrl !== currentMediaSourceUrl && currentUrl !== file?.audioUrl) {
+    URL.revokeObjectURL(currentUrl);
+  }
+  currentUrl = null;
+  currentAudioBlob = null;
+  currentAudioConfig = null;
+  currentAudioText = null;
+  if (player.src) {
+    player.pause();
+    player.removeAttribute('src');
+    player.load();
+  }
+}
 
 // ---------- Playlist ----------
 function fmtSize(n) {
@@ -359,6 +355,8 @@ function selectFile(i, autoplay) {
   stopPlayback();
   currentFile = i;
   currentAudioBlob = files[i].audioBlob || null;
+  currentAudioConfig = files[i].audioConfig || null;
+  currentAudioText = files[i].audioText || null;
   textEl.value = files[i].text;
   renderList();
   if (files[i].audioUrl) {
@@ -384,24 +382,101 @@ clearBtn.onclick = () => {
   updateDownloadButton();
   renderList();
   statusEl.textContent = '';
+  window.dispatchEvent(new Event('playlistfileschange'));
 };
 
 fileBtn.onclick = () => fileInput.click();
-fileInput.onchange = async (e) => {
-  const list = Array.from(e.target.files);
+async function readTextFile(file) {
+  if (typeof file.text === 'function') return file.text();
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+    reader.onerror = () => reject(reader.error || new Error('Could not read the selected file'));
+    reader.onabort = () => reject(new Error('Reading the selected file was interrupted'));
+    reader.readAsText(file);
+  });
+}
+
+window.addTextFiles = async function (list) {
   if (!list.length) return;
   statusEl.textContent = t('ui.reading') + list.length + t('ui.files');
+  let added = 0;
+  const errors = [];
   for (const f of list) {
-    const text = await f.text();
-    files.push({ name: f.name, text, audioUrl: null, prefetching: false });
+    if (!/\.(txt|md)$/i.test(f.name)) {
+      errors.push(t('ui.batchInvalidFile').replace('{name}', f.name));
+      continue;
+    }
+    try {
+      const text = await readTextFile(f);
+      files.push({ name: f.name, text, audioUrl: null, prefetching: false });
+      added++;
+      if (currentFile < 0) selectFile(0, false);
+      else renderList();
+      window.dispatchEvent(new Event('playlistfileschange'));
+    } catch (error) {
+      errors.push(t('ui.fileReadError') + f.name + ': '
+        + (error instanceof Error ? error.message : String(error)));
+    }
   }
+  if (errors.length) statusEl.textContent = errors.join('; ');
+  return { added, errors };
+};
+window.removeTextFileAt = function (index) {
+  if (!Number.isInteger(index) || index < 0 || index >= files.length) return false;
+  const removed = files[index];
+  if (index === currentFile) stopPlayback();
+  if (removed.audioUrl) URL.revokeObjectURL(removed.audioUrl);
+  files.splice(index, 1);
+  if (index === currentFile) {
+    currentAudioBlob = null;
+    currentAudioConfig = null;
+    currentAudioText = null;
+    textEl.value = '';
+    currentFile = -1;
+    if (files.length) selectFile(Math.min(index, files.length - 1), false);
+    else {
+      updateDownloadButton();
+      renderList();
+      statusEl.textContent = '';
+    }
+  } else {
+    if (index < currentFile) currentFile--;
+    renderList();
+  }
+  window.dispatchEvent(new CustomEvent('playlistfileschange', {
+    detail: { removedIndex: index },
+  }));
+  return true;
+};
+fileInput.onchange = async (e) => {
+  const list = Array.from(e.target.files || []);
   fileInput.value = '';
-  if (currentFile < 0) selectFile(0, false);
-  else renderList();
+  await window.addTextFiles(list);
 };
 
 // ---------- Giọng đọc ----------
+function updateEngineMode() {
+  const localOption = engineEl.querySelector('option[value="local"]');
+  const supportsLocal = !!LOCAL_MODEL_IDS[langEl.value];
+  localOption.disabled = !supportsLocal;
+  if (engineEl.value === 'local' && !supportsLocal) {
+    engineEl.value = 'server';
+    statusEl.textContent = t('ui.localUnsupported');
+  }
+  const isLocal = engineEl.value === 'local';
+  batchConvertBtn.style.display = isLocal ? '' : 'none';
+  voiceEl.disabled = isLocal;
+  document.getElementById('serverHint').style.display = isLocal ? 'none' : '';
+  document.getElementById('localHint').style.display = isLocal ? '' : 'none';
+  if (isLocal) {
+    voiceEl.innerHTML = '<option value="">' + t('ui.localVoice') + '</option>';
+  }
+}
+
 async function loadVoices() {
+  updateEngineMode();
+  if (engineEl.value === 'local') return;
   try {
     const res = await fetch('/voices');
     const voices = await res.json();
@@ -420,6 +495,7 @@ async function loadVoices() {
   }
 }
 langEl.addEventListener('change', loadVoices);
+engineEl.addEventListener('change', loadVoices);
 
 function onPlaybackEnded() {
   setPlayIcon(false);
@@ -456,14 +532,130 @@ if (location.protocol === 'file:') {
 
 const pct = (v, base) => Math.round((v - base) * 100) + '%';
 
+function splitLocalText(text, maxLen = 500) {
+  const chunks = [];
+  let rest = text.trim();
+  const boundaries = ['.', '!', '?', '。', '！', '？', '\n'];
+  while (rest.length > maxLen) {
+    let cut = -1;
+    for (const boundary of boundaries) {
+      cut = Math.max(cut, rest.lastIndexOf(boundary, maxLen));
+    }
+    if (cut < maxLen * 0.5) cut = maxLen - 1;
+    chunks.push(rest.slice(0, cut + 1).trim());
+    rest = rest.slice(cut + 1).trim();
+  }
+  if (rest) chunks.push(rest);
+  return chunks;
+}
+
+async function getLocalPipeline(lang, onProgress = null) {
+  if (!LOCAL_MODEL_IDS[lang]) throw new Error(t('ui.localUnsupported'));
+  if (!localPipelines.has(lang)) {
+    const pending = (async () => {
+      statusEl.textContent = t('ui.localLoading');
+      const { env, pipeline } = await import('/node_modules/@huggingface/transformers/dist/transformers.web.js');
+      env.backends.onnx.wasm.wasmPaths = '/node_modules/onnxruntime-web/dist/';
+      return pipeline('text-to-speech', LOCAL_MODEL_IDS[lang], {
+        progress_callback: (progress) => {
+          if (onProgress) onProgress(progress);
+          else if (progress.status === 'progress' && Number.isFinite(progress.progress)) {
+            statusEl.textContent = t('ui.localLoading') + Math.round(progress.progress) + '%';
+          }
+        },
+      });
+    })();
+    localPipelines.set(lang, pending);
+    pending.catch(() => {
+      if (localPipelines.get(lang) === pending) localPipelines.delete(lang);
+    });
+  }
+  return localPipelines.get(lang);
+}
+
+async function getLameJs() {
+  if (window.lamejs) return window.lamejs;
+  if (!lameJsPromise) {
+    lameJsPromise = new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = '/node_modules/lamejs/lame.min.js';
+      script.onload = () => window.lamejs
+        ? resolve(window.lamejs)
+        : reject(new Error('LAME.js did not load'));
+      script.onerror = () => {
+        lameJsPromise = null;
+        reject(new Error('Could not load LAME.js'));
+      };
+      document.head.appendChild(script);
+    });
+  }
+  return lameJsPromise;
+}
+
+async function createLocalMp3(text, lang = langEl.value, options = {}) {
+  const { background = false, onProgress = null } = options;
+  const synthesize = await getLocalPipeline(lang, onProgress);
+  const lamejs = await getLameJs();
+  const chunks = splitLocalText(text);
+  let encoder = null;
+  let sampleRate = null;
+  const mp3Parts = [];
+
+  for (let i = 0; i < chunks.length; i++) {
+    if (!background) statusEl.textContent = t('ui.localGenerating') + (i + 1) + '/' + chunks.length;
+    onProgress?.({ phase: 'generating', current: i + 1, total: chunks.length });
+    const result = await synthesize(chunks[i]);
+    if (!result.audio || !result.audio.length || !Number.isInteger(result.sampling_rate)) {
+      throw new Error('The local speech model returned invalid audio');
+    }
+    if (sampleRate === null) {
+      sampleRate = result.sampling_rate;
+      encoder = new lamejs.Mp3Encoder(1, sampleRate, 128);
+    } else if (sampleRate !== result.sampling_rate) {
+      throw new Error('The local speech model changed its sample rate');
+    }
+
+    const pcm = new Int16Array(result.audio.length);
+    for (let j = 0; j < result.audio.length; j++) {
+      const sample = Math.max(-1, Math.min(1, result.audio[j]));
+      pcm[j] = sample < 0 ? sample * 32768 : sample * 32767;
+    }
+    for (let offset = 0; offset < pcm.length; offset += 1152) {
+      const encoded = encoder.encodeBuffer(pcm.subarray(offset, Math.min(offset + 1152, pcm.length)));
+      if (encoded.length) mp3Parts.push(new Uint8Array(encoded));
+    }
+  }
+
+  const tail = encoder.flush();
+  if (tail.length) mp3Parts.push(new Uint8Array(tail));
+  return new Blob(mp3Parts, { type: 'audio/mpeg' });
+}
+
+function storeGeneratedAudio(blob, config, text) {
+  currentAudioBlob = blob;
+  currentAudioConfig = config;
+  currentAudioText = text;
+  const file = currentFile >= 0 ? files[currentFile] : null;
+  if (file && file.text.trim() === text) {
+    file.audioBlob = blob;
+    file.audioConfig = config;
+    file.audioText = text;
+  }
+}
+
 // Tạo trước audio cho file tiếp theo trong lúc đang phát
 function prefetchNext() {
   const next = currentFile + 1;
   if (next < 0 || next >= files.length) return;
   const f = files[next];
-  if (!f || f.audioUrl || f.prefetching) return;
+  const config = audioConfigKey();
+  const text = f?.text.trim();
+  if (!f || isFileAudioCurrent(f, config, text) || f.prefetching) return;
   f.prefetching = true;
-  f.prefetchPromise = fetch('/tts', {
+  f.prefetchConfig = config;
+  const audioPromise = engineEl.value === 'local'
+    ? createLocalMp3(text, langEl.value, { background: true })
+    : fetch('/tts', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -473,16 +665,19 @@ function prefetchNext() {
       rate: '+0%', // tốc độ chỉnh bằng playbackRate ở player
       volume: '+0%', // âm lượng chỉnh bằng player.volume
     }),
-  })
-    .then(r => {
-      if (!r.ok) throw new Error('HTTP ' + r.status);
-      return r.blob();
-    })
+  }).then(r => {
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    return r.blob();
+  });
+  f.prefetchPromise = audioPromise
     .then(blob => {
-      if (files[next] && !files[next].audioUrl) {
-        files[next].audioBlob = blob;
-        files[next].audioUrl = URL.createObjectURL(blob);
-        console.log('Prefetch xong:', files[next].name);
+      if (files[next] === f && !isFileAudioCurrent(f, config, text)) {
+        if (f.audioUrl) URL.revokeObjectURL(f.audioUrl);
+        f.audioBlob = blob;
+        f.audioConfig = config;
+        f.audioText = text;
+        f.audioUrl = URL.createObjectURL(blob);
+        console.log('Prefetch xong:', f.name);
       }
     })
     .catch(e => console.log('Prefetch lỗi:', e.message))
@@ -494,6 +689,8 @@ async function downloadAudio() {
   const text = textEl.value.trim();
   if (!text) { statusEl.textContent = t('ui.needText'); return; }
 
+  const config = audioConfigKey();
+  resetStaleAudio(config, text);
   downloading = true;
   updateDownloadButton();
   statusEl.textContent = t('ui.downloading');
@@ -501,29 +698,34 @@ async function downloadAudio() {
   try {
     let blob = null;
     const cf = currentFile >= 0 ? files[currentFile] : null;
-    if (cf && cf.audioBlob) blob = cf.audioBlob;
-    else if (cf && cf.audioUrl) blob = await fetch(cf.audioUrl).then(r => r.blob());
-    else if (currentAudioBlob) blob = currentAudioBlob;
-    else if (currentUrl && currentUrl !== currentMediaSourceUrl) blob = await fetch(currentUrl).then(r => r.blob());
-
-    if (!blob) {
-      const res = await fetch('/tts', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          text,
-          lang: langEl.value,
-          voice: voiceEl.value || '',
-          rate: '+0%',
-          volume: '+0%',
-        }),
-      });
-      if (!res.ok) throw new Error(await res.text());
-      blob = await res.blob();
+    if (cf && cf.audioConfig === config && cf.audioText === text && cf.audioBlob) blob = cf.audioBlob;
+    else if (cf && isFileAudioCurrent(cf, config, text)) blob = await fetch(cf.audioUrl).then(r => r.blob());
+    else if (currentAudioBlob && currentAudioConfig === config && currentAudioText === text) blob = currentAudioBlob;
+    else if (currentUrl && currentUrl !== currentMediaSourceUrl && currentAudioConfig === config && currentAudioText === text) {
+      blob = await fetch(currentUrl).then(r => r.blob());
     }
 
-    currentAudioBlob = blob;
-    if (cf) cf.audioBlob = blob;
+    if (!blob) {
+      if (engineEl.value === 'local') {
+        blob = await createLocalMp3(text);
+      } else {
+        const res = await fetch('/tts', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            text,
+            lang: langEl.value,
+            voice: voiceEl.value || '',
+            rate: '+0%',
+            volume: '+0%',
+          }),
+        });
+        if (!res.ok) throw new Error(await res.text());
+        blob = await res.blob();
+      }
+    }
+
+    storeGeneratedAudio(blob, config, text);
 
     let filename = 'text-to-speech.mp3';
     if (cf) {
@@ -586,7 +788,7 @@ function mergeBytes(left, right) {
   return merged;
 }
 
-async function playProgressively(text, requestBody) {
+async function playProgressively(text, requestBody, config) {
   const session = ++streamSession;
   const controller = new AbortController();
   const mediaSource = new MediaSource();
@@ -598,6 +800,8 @@ async function playProgressively(text, requestBody) {
   activeStreamController = controller;
   currentMediaSourceUrl = mediaUrl;
   currentUrl = mediaUrl;
+  currentAudioConfig = config;
+  currentAudioText = text;
   player.src = mediaUrl;
   player.currentTime = 0;
   applyPlayback();
@@ -713,11 +917,13 @@ async function playProgressively(text, requestBody) {
 
       if (mediaSource.readyState === 'open') mediaSource.endOfStream();
       const blob = new Blob(audioParts, { type: 'audio/mpeg' });
-      currentAudioBlob = blob;
+      storeGeneratedAudio(blob, config, text);
       if (currentFile >= 0 && files[currentFile]) {
         const file = files[currentFile];
         if (file.audioUrl) URL.revokeObjectURL(file.audioUrl);
         file.audioBlob = blob;
+        file.audioConfig = config;
+        file.audioText = text;
         file.audioUrl = URL.createObjectURL(blob);
       }
       if (isOnlinePlaying()) statusEl.textContent = t('ui.playing');
@@ -773,21 +979,35 @@ async function play() {
   playBtn.title = t('ui.play');
   const text = textEl.value.trim();
   if (!text) { statusEl.textContent = t('ui.needText'); return; }
+  const config = audioConfigKey();
+  resetStaleAudio(config, text);
 
   // Nếu file này đang được prefetch -> chờ xong rồi phát luôn, khỏi tạo lại
   const cf = currentFile >= 0 ? files[currentFile] : null;
-  if (cf && cf.prefetchPromise && !cf.audioUrl) {
+  if (cf && cf.prefetchPromise && !isFileAudioCurrent(cf, config, text) && cf.prefetchConfig === config) {
     statusEl.textContent = t('ui.generating');
     try { await cf.prefetchPromise; } catch {}
-    if (cf.audioUrl && !currentUrl) {
+    if (isFileAudioCurrent(cf, config, text) && !currentUrl) {
       currentUrl = cf.audioUrl;
+      currentAudioBlob = cf.audioBlob;
+      currentAudioConfig = cf.audioConfig;
+      currentAudioText = cf.audioText;
       player.src = currentUrl;
       player.currentTime = 0;
     }
   }
 
   // Đã có audio sẵn (cache hoặc vừa tạo) -> phát luôn
-  if (currentUrl && player.src && !player.ended) {
+  const cachedFileAudio = isFileAudioCurrent(cf, config, text);
+  const cachedCurrentAudio = currentAudioBlob && currentAudioConfig === config && currentAudioText === text;
+  if (cachedCurrentAudio && !currentUrl) {
+    currentUrl = URL.createObjectURL(currentAudioBlob);
+    if (cf && cf.text.trim() === text) cf.audioUrl = currentUrl;
+    player.src = currentUrl;
+    player.currentTime = 0;
+  }
+  const currentStream = isStreaming && currentAudioConfig === config && currentAudioText === text;
+  if (currentUrl && player.src && !player.ended && (cachedFileAudio || cachedCurrentAudio || currentStream)) {
     applyPlayback();
     seekToSaved();
     player.play().catch(() => {});
@@ -803,6 +1023,33 @@ async function play() {
   currentAudioBlob = null;
 
   try {
+    if (engineEl.value === 'local') {
+      const blob = await createLocalMp3(text);
+      storeGeneratedAudio(blob, config, text);
+      if (currentUrl) URL.revokeObjectURL(currentUrl);
+      currentUrl = URL.createObjectURL(blob);
+      if (currentFile >= 0 && files[currentFile] && files[currentFile].text.trim() === text) {
+        const file = files[currentFile];
+        if (file.audioUrl && file.audioUrl !== currentUrl) URL.revokeObjectURL(file.audioUrl);
+        file.audioUrl = currentUrl;
+      }
+      updateDownloadButton();
+      player.src = currentUrl;
+      player.currentTime = 0;
+      applyPlayback();
+      seekToSaved();
+      try {
+        await player.play();
+        statusEl.textContent = t('ui.playing');
+        prefetchNext();
+      } catch (pe) {
+        console.log('play() blocked:', pe.name, pe.message);
+        statusEl.textContent = t('ui.blocked') + ' (' + pe.name + ')';
+        playBtn.title = t('ui.replay');
+      }
+      return;
+    }
+
     const requestBody = {
       text,
       lang: langEl.value,
@@ -812,7 +1059,7 @@ async function play() {
     };
     if (progressivePlaybackSupported()) {
       try {
-        await playProgressively(text, requestBody);
+        await playProgressively(text, requestBody, config);
         return;
       } catch (e) {
         if (e.name === 'AbortError') throw e;
@@ -827,9 +1074,12 @@ async function play() {
     });
     if (!res.ok) throw new Error(await res.text());
     const blob = await res.blob();
-    currentAudioBlob = blob;
+    storeGeneratedAudio(blob, config, text);
     if (currentFile >= 0 && files[currentFile]) {
-      files[currentFile].audioBlob = blob;
+      const file = files[currentFile];
+      file.audioBlob = blob;
+      file.audioConfig = config;
+      file.audioText = text;
     }
     if (currentUrl) URL.revokeObjectURL(currentUrl);
     currentUrl = URL.createObjectURL(blob);
@@ -906,9 +1156,9 @@ rateEl.oninput = () => rateVal.textContent = rateEl.value;
 
 // ===== Cấu hình ủng hộ (footer) =====
 // Cách 1: dán link ủng hộ (SePay, MoMo, donate page...) -> QR tự sinh
-// Cách 2: đặt QR_IMAGE = 'ten-anh-qr.png' rồi bỏ file ảnh vào thư mục app
+// Cách 2: đặt QR_IMAGE thành đường dẫn ảnh trong thư mục frontend/assets
 const DONATE_URL = '';
-const QR_IMAGE = 'qr.jpg';
+const QR_IMAGE = '/frontend/assets/qr.jpg';
 (function setupDonate() {
   const donateArea = document.getElementById('donateArea');
   const img = document.getElementById('qrImg');
@@ -928,6 +1178,3 @@ const QR_IMAGE = 'qr.jpg';
 })();
 
 applyI18n();
-</script>
-</body>
-</html>

@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Text to Speech</title>
+<script type="importmap">
+{
+  "imports": {
+    "onnxruntime-web/webgpu": "/node_modules/onnxruntime-web/dist/ort.webgpu.bundle.min.mjs",
+    "onnxruntime-common": "/node_modules/onnxruntime-common/dist/esm/index.js"
+  }
+}
+</script>
+<link rel="stylesheet" href="/frontend/styles/app.css">
+</head>
+<body>
+<div class="app">
+  <div class="header">
+    <h1 data-i18n="ui.title">Trình Đọc Văn Bản</h1>
+    <select id="uiLang">
+      <option value="vi">Tiếng Việt</option>
+      <option value="en">English</option>
+    </select>
+  </div>
+  <div id="fileList"></div>
+
+  <div class="controls">
+    <label data-i18n-title="ui.engineTip"><span data-i18n="ui.engine">Движок</span>
+      <select id="engine">
+        <option value="server" data-i18n="ui.serverEngine">Онлайн (сервер)</option>
+        <option value="local" data-i18n="ui.localEngine">На этом устройстве</option>
+      </select>
+    </label>
+    <label><span data-i18n="ui.lang">Ngôn ngữ</span>
+      <select id="lang">
+        <option value="vi">Tiếng Việt</option>
+        <option value="en">English</option>
+        <option value="zh-CN"> (Trung)</option>
+        <option value="ja"> (Nhật)</option>
+        <option value="ko">한국어 (Hàn)</option>
+        <option value="fr">Français</option>
+        <option value="de">Deutsch</option>
+        <option value="es">Español</option>
+        <option value="ru"> (Nga)</option>
+        <option value="th">ไทย</option>
+      </select>
+    </label>
+    <label><span data-i18n="ui.voice">Giọng đọc</span>
+      <select id="voice"></select>
+    </label>
+  </div>
+
+  <div class="controls">
+    <button class="nav" id="prevBtn" data-i18n-title="ui.prev" title="File trước">⏮</button>
+    <button class="primary" id="playBtn" data-i18n-title="ui.play" title="Phát">▶</button>
+    <button class="danger" id="stopBtn" data-i18n-title="ui.stop" title="Dừng">⏹</button>
+    <button class="nav" id="nextBtn" data-i18n-title="ui.next" title="File sau">⏭</button>
+    <span id="status"></span>
+  </div>
+
+  <div class="controls" id="seekRow">
+    <span id="curTime" style="font-size:12px;color:#6c7086;min-width:36px">0:00</span>
+    <input type="range" id="seek" min="0" max="1000" value="0" style="width:320px">
+    <span id="totTime" style="font-size:12px;color:#6c7086;min-width:36px">0:00</span>
+  </div>
+
+  <div class="controls">
+    <button id="fileBtn" data-i18n-title="ui.fileBtn" title="Chọn tệp .txt hoặc .md (có thể chọn nhiều)">📂</button>
+    <button id="batchConvertBtn" data-i18n-title="ui.batchConvert" data-i18n-aria="ui.batchConvert" title="Chuyển đổi hàng loạt" aria-label="Chuyển đổi hàng loạt" style="display:none">🔄</button>
+    <button id="clearBtn" data-i18n-title="ui.clearBtn" title="Xóa danh sách" style="display:none">🗑</button>
+    <button id="downloadBtn" data-i18n-title="ui.download" title="Tải MP3">⬇️</button>
+    <input type="file" id="fileInput" accept=".txt,.md,text/plain" multiple hidden>
+    <label><span style="white-space:nowrap"><span data-i18n="ui.rate">Tốc độ</span> <span id="rateVal">1.0</span>x</span>
+      <input type="range" id="rate" min="0.5" max="2" step="0.1" value="1">
+    </label>
+    <label><span data-i18n="ui.vol">Âm lượng</span>
+      <input type="range" id="volume" min="0" max="1" step="0.05" value="1">
+    </label>
+  </div>
+
+  <textarea id="text" data-i18n-ph="ui.ph" placeholder="Nhập hoặc dán văn bản vào đây..."></textarea>
+
+  <audio id="player" style="display:none"></audio>
+  <p class="hint" id="serverHint" data-i18n-html="ui.hint">Giọng neural Microsoft Edge — cần kết nối internet. Chạy server bằng: <code>node server.js</code></p>
+  <p class="hint" id="localHint" data-i18n-html="ui.localHint" style="display:none"></p>
+
+  <div class="footer">
+    <div id="donateArea">
+      <div data-i18n="ui.footerTitle">Ủng hộ tác giả</div>
+      <img class="qr" id="qrImg" alt="QR" style="display:none">
+      <a id="donateLink" href="#" target="_blank" rel="noopener" style="display:none" data-i18n="ui.donateLink">Ủng hộ ngay</a>
+      <div class="hint-line" id="donateHint" data-i18n="ui.donateHint">Quét mã QR để ủng hộ dự án</div>
+    </div>
+    <div class="hint-line visit-counter"><span data-i18n="ui.visits">Lượt truy cập:</span> <span id="visitCount">__VISIT_COUNT__</span></div>
+  </div>
+</div>
+
+<dialog id="batchModal" class="batch-modal" aria-labelledby="batchTitle">
+  <div class="batch-modal-content">
+    <div class="batch-modal-header">
+      <h2 id="batchTitle" data-i18n="ui.batchTitle">Chuyển đổi hàng loạt sang MP3</h2>
+      <button id="batchCloseBtn" class="nav" type="button" data-i18n-title="ui.batchClose" data-i18n-aria="ui.batchClose" title="Đóng" aria-label="Đóng">✕</button>
+    </div>
+    <p class="hint" data-i18n="ui.batchIntro">Tạo lần lượt MP3 cho các tệp đã chọn và lưu trực tiếp vào thư mục trên máy bạn.</p>
+    <label class="batch-engine-row">
+      <span data-i18n="ui.batchEngine">Bộ máy chuyển đổi</span>
+      <select id="batchEngine">
+        <option value="local" data-i18n="ui.batchLocalEngine">Trên thiết bị (riêng tư)</option>
+        <option value="server" data-i18n="ui.batchServerEngine">Microsoft Edge TTS qua server</option>
+      </select>
+    </label>
+    <p id="batchEngineHint" class="hint" data-i18n="ui.batchLocalPrivacy">Văn bản được xử lý trong trình duyệt và không gửi lên server.</p>
+    <div class="batch-file-actions">
+      <button id="batchFilesBtn" type="button" data-i18n="ui.batchChooseFiles">Chọn tệp .txt hoặc .md</button>
+      <input type="file" id="batchFileInput" accept=".txt,.md,text/plain" multiple hidden>
+    </div>
+    <div class="batch-folder-row">
+      <button id="batchFolderBtn" type="button" data-i18n="ui.batchChooseFolder">Chọn thư mục lưu</button>
+      <span id="batchFolderName" class="hint batch-folder-name" data-i18n="ui.batchNoFolder" aria-live="polite">Chưa chọn thư mục</span>
+    </div>
+    <p id="batchCapabilityHint" class="hint" data-i18n="ui.batchUnsupported" hidden></p>
+    <div id="batchFileList" class="batch-file-list" aria-live="polite"></div>
+    <progress id="batchProgress" max="1" value="0"></progress>
+    <p id="batchStatus" class="batch-status" aria-live="polite"></p>
+    <div class="batch-actions">
+      <button id="batchCancelBtn" class="danger" type="button" data-i18n-title="ui.batchCancelWork" data-i18n-aria="ui.batchCancelWork" title="Hủy chuyển đổi" aria-label="Hủy chuyển đổi" hidden>⏹</button>
+      <button id="batchStartBtn" class="primary" type="button" data-i18n-title="ui.batchStart" data-i18n-aria="ui.batchStart" title="Bắt đầu chuyển đổi" aria-label="Bắt đầu chuyển đổi" disabled>🔄</button>
+    </div>
+  </div>
+</dialog>
+
+<script src="/frontend/scripts/app.js" defer></script>
+<script src="/frontend/scripts/batch-convert.js" defer></script>
+</body>
+</html>

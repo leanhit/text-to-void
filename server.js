@@ -225,7 +225,7 @@ const server = http.createServer(async (req, res) => {
   if (req.method === 'GET' && url.pathname === '/') {
     try {
       const count = await recordVisit();
-      const html = await fs.promises.readFile(path.join(__dirname, 'index.html'), 'utf8');
+      const html = await fs.promises.readFile(path.join(__dirname, 'frontend', 'index.html'), 'utf8');
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
       res.end(html.replace('__VISIT_COUNT__', String(count)));
     } catch (e) {
@@ -331,12 +331,21 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  // Phục vụ file tĩnh (ảnh QR, v.v.) trong thư mục app
+  // Phục vụ file tĩnh và tài nguyên trình duyệt trong thư mục app
   if (req.method === 'GET') {
-    const filePath = path.join(__dirname, decodeURIComponent(url.pathname));
-    if (filePath.startsWith(__dirname) && fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
+    const filePath = path.resolve(__dirname, '.' + decodeURIComponent(url.pathname));
+    const relativePath = path.relative(__dirname, filePath);
+    const isInsideApp = relativePath !== '..'
+      && !relativePath.startsWith('..' + path.sep)
+      && !path.isAbsolute(relativePath);
+    if (isInsideApp && fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
       const ext = path.extname(filePath).toLowerCase();
-      const types = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.gif': 'image/gif', '.webp': 'image/webp', '.svg': 'image/svg+xml' };
+      const types = {
+        '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8',
+        '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.gif': 'image/gif', '.webp': 'image/webp', '.svg': 'image/svg+xml',
+        '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
+        '.json': 'application/json; charset=utf-8', '.wasm': 'application/wasm',
+      };
       res.writeHead(200, { 'Content-Type': types[ext] || 'application/octet-stream' });
       fs.createReadStream(filePath).pipe(res);
       return;
