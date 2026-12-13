@@ -1,3 +1,5 @@
+import { t, uiLangEl } from './app.js';
+
 const readerTab = document.getElementById('readerTab');
 const batchTab = document.getElementById('batchTab');
 const readerPanel = document.getElementById('readerPanel');
