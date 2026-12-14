@@ -1,4 +1,6 @@
-import { t, uiLangEl } from './app.js';
+import { t, uiLangEl, fetchTts, httpError } from './app.js';
+import { decodeTextBytes, MAX_TEXT_FILE_BYTES, MAX_TEXT_FILES_PER_BATCH, MAX_TOTAL_TEXT_BYTES, utf8BytesUpperBound } from './text-decode.js';
+import { extractDocxText } from './docx-text.js';
 
 const readerTab = document.getElementById('readerTab');
 const batchTab = document.getElementById('batchTab');
@@ -22,6 +24,12 @@ const batchCancelBtn = document.getElementById('batchCancelBtn');
 const batchMergeBtn = document.getElementById('batchMergeBtn');
 const batchGroupEnabled = document.getElementById('batchGroupEnabled');
 const batchGroupSize = document.getElementById('batchGroupSize');
+const batchSkipExisting = document.getElementById('batchSkipExisting');
+const batchRate = document.getElementById('batchRate');
+const batchRateVal = document.getElementById('batchRateVal');
+const batchVolume = document.getElementById('batchVolume');
+const batchDirInputBtn = document.getElementById('batchDirInputBtn');
+const batchDirInput = document.getElementById('batchDirInput');
 
 const batchState = {
   directory: null,
@@ -35,6 +43,9 @@ const batchState = {
 let batchWorker = null;
 let workerRequestId = 0;
 let voiceLoadRequestId = 0;
+let activeWorkerRequestId = 0;
+let activeBatchAbort = null;
+const MAX_BATCH_TEXT_LENGTH = 200000;
 const workerRequests = new Map();
 const supportsFolderWrite = window.isSecureContext && typeof window.showDirectoryPicker === 'function';
 
@@ -87,15 +98,27 @@ function getBatchWorker() {
 function runBatchWorker(type, payload, onProgress) {
   const worker = getBatchWorker();
   const id = ++workerRequestId;
+  activeWorkerRequestId = id;
   return new Promise((resolve, reject) => {
-    workerRequests.set(id, { resolve, reject, onProgress });
+    workerRequests.set(id, {
+      resolve: value => { if (activeWorkerRequestId === id) activeWorkerRequestId = 0; resolve(value); },
+      reject: error => { if (activeWorkerRequestId === id) activeWorkerRequestId = 0; reject(error); },
+      onProgress,
+    });
     try {
       worker.postMessage({ id, type, ...payload });
     } catch (error) {
       workerRequests.delete(id);
+      if (activeWorkerRequestId === id) activeWorkerRequestId = 0;
       reject(error);
     }
   });
+}
+
+function cancelActiveWorkerRequest() {
+  if (activeWorkerRequestId && batchWorker) {
+    batchWorker.postMessage({ id: activeWorkerRequestId, type: 'cancel' });
+  }
 }
 
 function elapsedTime(milliseconds) {
@@ -131,7 +154,7 @@ function showToolTab(tab) {
       else if (batchState.directory) {
         batchStatus.textContent = batchText('ui.batchReady', { count: batchState.files.length });
       } else {
-        batchStatus.textContent = batchText('ui.batchAddedFiles', { count: batchState.files.length });
+        batchStatus.textContent = batchText('ui.batchDownloadMode') + ' ' + batchText('ui.batchAddedFiles', { count: batchState.files.length });
       }
     }
   }
@@ -211,14 +234,19 @@ function updateBatchVoiceControl() {
 function updateBatchControls() {
   const busy = batchState.running || batchState.merging;
   const hasFiles = batchState.files.length > 0;
-  batchStartBtn.disabled = busy || !supportsFolderWrite || !batchState.directory || !hasFiles;
+  batchStartBtn.disabled = busy || !hasFiles;
   batchFilesBtn.disabled = busy;
+  batchDirInputBtn.disabled = busy;
   batchFileInput.disabled = busy;
+  batchDirInput.disabled = busy;
   batchLangSelect.disabled = busy;
   batchEngineSelect.disabled = busy;
   batchVoiceSelect.disabled = busy || batchEngineSelect.value !== 'server';
   batchGroupEnabled.disabled = busy;
   batchGroupSize.disabled = busy || !batchGroupEnabled.checked;
+  batchSkipExisting.disabled = busy || !batchState.directory;
+  batchRate.disabled = busy || batchEngineSelect.value === 'local';
+  batchVolume.disabled = busy;
   batchFolderBtn.disabled = busy || !supportsFolderWrite;
   batchMergeBtn.disabled = busy || !supportsFolderWrite || !batchState.directory
     || batchState.completedOutputs.length < 2;
@@ -284,8 +312,10 @@ function renderBatchFiles() {
 batchEngineSelect.addEventListener('change', () => {
   updateBatchEngineHint();
   updateBatchVoiceControl();
+  updateBatchControls();
 });
 batchGroupEnabled.addEventListener('change', updateBatchControls);
+batchSkipExisting.addEventListener('change', updateBatchControls);
 batchLangSelect.addEventListener('change', () => {
   const localOption = batchEngineSelect.querySelector('option[value="local"]');
   const supportsLocalLanguage = ['vi', 'en'].includes(batchLangSelect.value);
@@ -308,33 +338,55 @@ updateBatchVoiceControl();
 batchFilesBtn.addEventListener('click', () => batchFileInput.click());
 
 async function readBatchTextFile(file) {
-  if (typeof file.text === 'function') return file.text();
+  if (/\.docx$/i.test(file.webkitRelativePath || file.name)) {
+    return extractDocxText(await file.arrayBuffer());
+  }
+  if (typeof file.arrayBuffer === 'function') {
+    return decodeTextBytes(await file.arrayBuffer());
+  }
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+    reader.onload = () => resolve(decodeTextBytes(reader.result));
     reader.onerror = () => reject(reader.error || new Error('Could not read the selected file'));
     reader.onabort = () => reject(new Error('Reading the selected file was interrupted'));
-    reader.readAsText(file);
+    reader.readAsArrayBuffer(file);
   });
 }
 
-batchFileInput.addEventListener('change', async () => {
-  const selectedFiles = Array.from(batchFileInput.files || []);
-  batchFileInput.value = '';
+async function addBatchFiles(selectedFiles) {
   if (!selectedFiles.length) return;
+  if (batchState.files.length + selectedFiles.length > MAX_TEXT_FILES_PER_BATCH) {
+    batchStatus.textContent = t('ui.tooManyFiles').replace('{max}', String(MAX_TEXT_FILES_PER_BATCH));
+    return;
+  }
   const errors = [];
   batchStatus.textContent = t('ui.reading') + selectedFiles.length + t('ui.files');
+  const currentBytes = batchState.files.reduce((sum, f) => sum + utf8BytesUpperBound(f.text), 0);
+  let addedBytes = 0;
   for (const file of selectedFiles) {
-    if (!/\.(txt|md)$/i.test(file.name)) {
-      errors.push(t('ui.batchInvalidFile').replace('{name}', file.name));
+    const displayName = file.webkitRelativePath || file.name;
+    if (!/\.(txt|md|docx)$/i.test(displayName)) {
+      errors.push(t('ui.batchInvalidFile').replace('{name}', displayName));
+      continue;
+    }
+    if (file.size > MAX_TEXT_FILE_BYTES) {
+      errors.push(t('ui.fileTooLarge')
+        .replace('{name}', displayName)
+        .replace('{max}', String(Math.round(MAX_TEXT_FILE_BYTES / 1048576))));
       continue;
     }
     try {
       const text = await readBatchTextFile(file);
-      batchState.files.push({ name: file.name, text });
+      if (currentBytes + addedBytes + utf8BytesUpperBound(text) > MAX_TOTAL_TEXT_BYTES) {
+        errors.push(t('ui.totalTooLarge')
+          .replace('{max}', String(Math.round(MAX_TOTAL_TEXT_BYTES / 1048576))));
+        continue;
+      }
+      batchState.files.push({ name: displayName, text });
       batchState.statuses.push('pending');
+      addedBytes += utf8BytesUpperBound(text);
     } catch (error) {
-      errors.push(t('ui.fileReadError') + file.name + ': '
+      errors.push(t('ui.fileReadError') + displayName + ': '
         + (error instanceof Error ? error.message : String(error)));
     }
   }
@@ -342,7 +394,24 @@ batchFileInput.addEventListener('change', async () => {
   renderBatchFiles();
   updateBatchControls();
   if (errors.length) batchStatus.textContent = errors.join('; ');
-  else batchStatus.textContent = batchText('ui.batchAddedFiles', { count: batchState.files.length });
+  else if (batchState.directory) {
+    batchStatus.textContent = batchText('ui.batchReady', { count: batchState.files.length });
+  } else {
+    batchStatus.textContent = batchText('ui.batchDownloadMode') + ' ' + batchText('ui.batchAddedFiles', { count: batchState.files.length });
+  }
+}
+
+batchFileInput.addEventListener('change', () => {
+  const selectedFiles = Array.from(batchFileInput.files || []);
+  batchFileInput.value = '';
+  addBatchFiles(selectedFiles);
+});
+
+batchDirInputBtn.addEventListener('click', () => batchDirInput.click());
+batchDirInput.addEventListener('change', () => {
+  const selectedFiles = Array.from(batchDirInput.files || []);
+  batchDirInput.value = '';
+  addBatchFiles(selectedFiles);
 });
 
 batchFolderBtn.addEventListener('click', async () => {
@@ -423,6 +492,161 @@ async function ensureDirectoryPermission(directory) {
   if (await directory.requestPermission({ mode: 'readwrite' }) !== 'granted') {
     throw new Error(t('ui.batchFolderPermission'));
   }
+}
+
+async function fileExists(directory, name) {
+  try {
+    await directory.getFileHandle(name);
+    return true;
+  } catch (error) {
+    if (error.name === 'NotFoundError') return false;
+    throw error;
+  }
+}
+
+const MANIFEST_NAME = '.texttovoid-manifest.json';
+
+function hashText(str) {
+  let h1 = 0xdeadbeef;
+  let h2 = 0x41c6ce57;
+  for (let i = 0; i < str.length; i++) {
+    const ch = str.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (h2 >>> 0).toString(16) + (h1 >>> 0).toString(16);
+}
+
+function batchFingerprint(entries, settingsKey) {
+  let hash = hashText(settingsKey);
+  for (const entry of entries) {
+    hash = hashText(hash + '\u0001' + entry.name + '\u0001' + entry.text);
+  }
+  return hash;
+}
+
+async function loadBatchManifest(directory) {
+  try {
+    const handle = await directory.getFileHandle(MANIFEST_NAME);
+    const file = await handle.getFile();
+    const data = JSON.parse(await file.text());
+    if (data && typeof data.files === 'object' && data.files) return data.files;
+  } catch {
+    // Không có manifest hoặc bị lỗi — coi như chưa từng convert
+  }
+  return {};
+}
+
+async function saveBatchManifest(directory, manifest) {
+  try {
+    const handle = await directory.getFileHandle(MANIFEST_NAME, { create: true });
+    const writable = await handle.createWritable();
+    await writable.write(JSON.stringify({ version: 1, files: manifest }));
+    await writable.close();
+  } catch {
+    // Manifest chỉ là tối ưu — lỗi ghi không được làm hỏng batch
+  }
+}
+
+function downloadBlob(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+async function saveBatchBlob(directory, preferredName, blob, reservedNames) {
+  if (directory) {
+    const outputName = await uniqueOutputName(directory, preferredName, reservedNames);
+    await saveMp3(directory, outputName, blob);
+    return { name: outputName, downloaded: false };
+  }
+  const outputName = safeBaseName(preferredName) + '.mp3';
+  downloadBlob(blob, outputName);
+  return { name: outputName, downloaded: true };
+}
+
+function batchNumber(input, fallback) {
+  const value = parseFloat(input.value);
+  return Number.isFinite(value) ? value : fallback;
+}
+
+function edgePercent(value) {
+  const pct = Math.round((value - 1) * 100);
+  return (pct >= 0 ? '+' : '') + pct + '%';
+}
+
+function batchProsody() {
+  return {
+    rate: edgePercent(batchNumber(batchRate, 1)),
+    pitch: '+0Hz',
+    volume: edgePercent(batchNumber(batchVolume, 1)),
+  };
+}
+
+async function streamTtsToBlob(text, language, prosody, signal, onChunk) {
+  const response = await fetchTts('/tts-stream', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      text,
+      lang: language,
+      voice: batchVoiceSelect.value,
+      rate: prosody.rate,
+      pitch: prosody.pitch,
+      volume: prosody.volume,
+    }),
+    signal,
+  }, { retries: 3 });
+  if (!response.ok) {
+    const message = await response.text();
+    throw httpError(message || `TTS request failed (HTTP ${response.status})`, response.status);
+  }
+  const expectedChunks = parseInt(response.headers.get('X-TTS-Chunk-Count') || '0', 10);
+  const reader = response.body.getReader();
+  const parts = [];
+  let pending = new Uint8Array(0);
+  let receivedChunks = 0;
+
+  const takeBytes = count => {
+    const out = pending.slice(0, count);
+    pending = pending.slice(count);
+    return out;
+  };
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    const merged = new Uint8Array(pending.length + value.length);
+    merged.set(pending);
+    merged.set(value, pending.length);
+    pending = merged;
+
+    while (pending.length >= 4) {
+      const view = new DataView(pending.buffer, pending.byteOffset, pending.byteLength);
+      const length = view.getUint32(0);
+      if (length === 0) {
+        if (pending.length < 8) break;
+        const messageLength = view.getUint32(4);
+        if (pending.length < 8 + messageLength) break;
+        const message = new TextDecoder().decode(takeBytes(8 + messageLength).subarray(8));
+        throw new Error(message || 'TTS stream failed');
+      }
+      if (pending.length < 4 + length) break;
+      parts.push(takeBytes(4 + length).subarray(4));
+      receivedChunks++;
+      onChunk?.(receivedChunks, expectedChunks);
+    }
+  }
+  if (pending.length) throw new Error('TTS stream ended with an incomplete audio frame');
+  if (!parts.length) throw new Error('TTS server returned an empty audio file');
+  return new Blob(parts, { type: 'audio/mpeg' });
 }
 
 async function discardIncompleteGroup(directory, fileName, writable, cause = null) {
@@ -541,44 +765,43 @@ batchMergeBtn.addEventListener('click', async () => {
   }
 });
 
-async function createBatchAudio(file, index, total, language, engine) {
+async function createBatchAudio(file, index, total, language, engine, signal) {
   if (!file.text.trim()) throw new Error(t('ui.batchEmptyFile'));
+  if (file.text.length > MAX_BATCH_TEXT_LENGTH) {
+    throw new Error(batchText('ui.batchTextTooLong', {
+      name: file.name,
+      length: file.text.length,
+      max: MAX_BATCH_TEXT_LENGTH,
+    }));
+  }
   const startedAt = Date.now();
   let phaseTimer = null;
   try {
     if (engine === 'server') {
       batchProgress.removeAttribute('value');
-      const updateStatus = () => {
+      const updateStatus = (chunkInfo = '') => {
         batchStatus.textContent = batchText('ui.batchServerProcessing', {
           name: file.name,
           elapsed: elapsedTime(Date.now() - startedAt),
-        });
+        }) + chunkInfo;
       };
       updateStatus();
-      phaseTimer = window.setInterval(updateStatus, 1000);
-      const response = await fetch('/tts', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          text: file.text,
-          lang: language,
-          voice: batchVoiceSelect.value,
-          rate: '+0%',
-          pitch: '+0Hz',
-          volume: '+0%',
-        }),
-      });
-      if (!response.ok) {
-        const message = await response.text();
-        throw new Error(message || `TTS request failed (HTTP ${response.status})`);
-      }
-      const blob = await response.blob();
-      if (!blob.size) throw new Error('TTS server returned an empty audio file');
+      phaseTimer = window.setInterval(() => updateStatus(), 1000);
+      const blob = await streamTtsToBlob(file.text, language, batchProsody(), signal,
+        (current, expected) => {
+          updateStatus(expected
+            ? ' ' + batchText('ui.batchChunkProgress', { current, total: expected })
+            : '');
+        });
       return blob;
     }
 
     let activeProgress = null;
-    return await runBatchWorker('convert', { language, text: file.text }, progress => {
+    return await runBatchWorker('convert', {
+      language,
+      text: file.text,
+      volume: batchNumber(batchVolume, 1),
+    }, progress => {
       if (progress.status) {
         updateModelLoadingStatus(progress);
       } else if (progress.phase === 'generating') {
@@ -622,10 +845,6 @@ batchStartBtn.addEventListener('click', async () => {
     batchStatus.textContent = t('ui.batchNoFiles');
     return;
   }
-  if (!batchState.directory) {
-    batchStatus.textContent = t('ui.batchPickFolderFirst');
-    return;
-  }
 
   const groupingEnabled = batchGroupEnabled.checked;
   const groupSize = groupingEnabled ? Number(batchGroupSize.value) : 1;
@@ -639,6 +858,7 @@ batchStartBtn.addEventListener('click', async () => {
   const language = batchLangSelect.value;
   const engine = batchEngineSelect.value;
   const directory = batchState.directory;
+  const skipExisting = batchSkipExisting.checked && Boolean(directory);
   const reservedNames = new Set();
   let savedCount = 0;
   let errorCount = 0;
@@ -652,11 +872,28 @@ batchStartBtn.addEventListener('click', async () => {
   batchProgress.max = batchFiles.length;
   batchProgress.value = 0;
   batchStatus.textContent = '';
+  activeBatchAbort = new AbortController();
   updateBatchControls();
   renderBatchFiles();
 
+  // Load manifest sau khi đã khóa UI — tránh bấm Start 2 lần trong lúc await
+  const manifest = directory ? await loadBatchManifest(directory) : null;
+  const settingsKey = JSON.stringify({
+    engine,
+    lang: language,
+    voice: batchVoiceSelect.value,
+    rate: batchRate.value,
+    volume: batchVolume.value,
+  });
+  const fingerprintFor = entries => batchFingerprint(entries, settingsKey);
+  const fpToName = {};
+  if (manifest) {
+    for (const [name, fp] of Object.entries(manifest)) fpToName[fp] = name;
+  }
+  const fsWarnings = [];
+
   try {
-    await ensureDirectoryPermission(directory);
+    if (directory) await ensureDirectoryPermission(directory);
     if (engine === 'local') {
       batchProgress.removeAttribute('value');
       batchStatus.textContent = t('ui.batchPreparingWorker');
@@ -664,12 +901,17 @@ batchStartBtn.addEventListener('click', async () => {
       batchProgress.value = 0;
     }
   } catch (error) {
-    batchStatus.textContent = batchText('ui.batchError', {
-      message: error.name === 'NotAllowedError'
-        ? t('ui.batchFolderPermission')
-        : error instanceof Error ? error.message : String(error),
-    });
+    if (batchState.cancelRequested || error.name === 'AbortError') {
+      batchStatus.textContent = t('ui.batchCancelled');
+    } else {
+      batchStatus.textContent = batchText('ui.batchError', {
+        message: error.name === 'NotAllowedError'
+          ? t('ui.batchFolderPermission')
+          : error instanceof Error ? error.message : String(error),
+      });
+    }
     batchState.running = false;
+    activeBatchAbort = null;
     batchProgress.value = 0;
     updateBatchControls();
     return;
@@ -683,6 +925,27 @@ batchStartBtn.addEventListener('click', async () => {
     let groupError = null;
     let groupWritable = null;
     let groupOutputName = '';
+    let groupParts = null;
+
+    const groupFingerprint = groupingEnabled && directory
+      ? fingerprintFor(batchFiles.slice(groupStart, groupEnd))
+      : null;
+    const existingGroupName = groupFingerprint ? fpToName[groupFingerprint] : null;
+    if (groupingEnabled && skipExisting && directory && existingGroupName
+        && await fileExists(directory, existingGroupName).catch(error => {
+          fsWarnings.push(error instanceof Error ? error.message : String(error));
+          return false;
+        })) {
+      for (let index = groupStart; index < groupEnd; index++) {
+        batchState.statuses[index] = 'done';
+        batchProgress.value = index + 1;
+      }
+      batchState.completedOutputs.push(existingGroupName);
+      savedCount++;
+      batchStatus.textContent = batchText('ui.batchSkippedExisting', { name: existingGroupName });
+      renderBatchFiles();
+      continue;
+    }
 
     for (let index = groupStart; index < groupEnd; index++) {
       if (batchState.cancelRequested) {
@@ -695,6 +958,32 @@ batchStartBtn.addEventListener('click', async () => {
       }
 
       const file = batchFiles[index];
+      const fileFingerprint = !groupingEnabled && directory ? fingerprintFor([file]) : null;
+      const existingFileName = fileFingerprint ? fpToName[fileFingerprint] : null;
+
+      if (!groupingEnabled && skipExisting && directory && existingFileName
+          && await fileExists(directory, existingFileName).catch(error => {
+            fsWarnings.push(error instanceof Error ? error.message : String(error));
+            return false;
+          })) {
+        batchState.statuses[index] = 'done';
+        batchState.completedOutputs.push(existingFileName);
+        savedCount++;
+        batchProgress.value = index + 1;
+        batchStatus.textContent = batchText('ui.batchSkippedExisting', { name: existingFileName });
+        renderBatchFiles();
+        continue;
+      }
+
+      if (batchState.cancelRequested) {
+        cancelled = true;
+        for (let groupIndex = groupStart; groupIndex < groupEnd; groupIndex++) {
+          batchState.statuses[groupIndex] = 'cancelled';
+        }
+        markRemainingCancelled(groupEnd);
+        break;
+      }
+
       batchState.statuses[index] = 'active';
       batchStatus.textContent = groupingEnabled
         ? batchText('ui.batchGroupSaving', { group: groupNumber, count: groupEnd - groupStart })
@@ -706,40 +995,59 @@ batchStartBtn.addEventListener('click', async () => {
       renderBatchFiles();
 
       try {
-        const blob = await createBatchAudio(file, index, batchFiles.length, language, engine);
+        const blob = await createBatchAudio(
+          file, index, batchFiles.length, language, engine, activeBatchAbort.signal,
+        );
         if (groupingEnabled) {
           if (!groupError) {
-            if (!groupWritable) {
-              groupOutputName = await uniqueOutputName(
-                directory,
-                `group-${String(groupNumber).padStart(3, '0')}.mp3`,
-                reservedNames,
-              );
-              const outputHandle = await directory.getFileHandle(groupOutputName, { create: true });
-              groupWritable = await outputHandle.createWritable();
-            }
             const audioData = getMp3AudioData(new Uint8Array(await blob.arrayBuffer()));
-            await groupWritable.write(audioData);
+            if (directory) {
+              if (!groupWritable) {
+                groupOutputName = await uniqueOutputName(
+                  directory,
+                  `group-${String(groupNumber).padStart(3, '0')}.mp3`,
+                  reservedNames,
+                );
+                const outputHandle = await directory.getFileHandle(groupOutputName, { create: true });
+                groupWritable = await outputHandle.createWritable();
+              }
+              await groupWritable.write(audioData);
+            } else {
+              if (!groupParts) {
+                groupOutputName = `group-${String(groupNumber).padStart(3, '0')}.mp3`;
+                groupParts = [];
+              }
+              groupParts.push(audioData);
+            }
           }
         } else {
-          const outputName = await uniqueOutputName(directory, file.name, reservedNames);
-          await saveMp3(directory, outputName, blob);
+          const saved = await saveBatchBlob(directory, file.name, blob, reservedNames);
           batchState.statuses[index] = 'done';
-          batchState.completedOutputs.push(outputName);
+          if (directory) {
+            batchState.completedOutputs.push(saved.name);
+            manifest[saved.name] = fileFingerprint;
+            await saveBatchManifest(directory, manifest);
+          }
           savedCount++;
-          batchStatus.textContent = batchText('ui.batchSaved', { name: outputName });
+          batchStatus.textContent = batchText(
+            saved.downloaded ? 'ui.batchDownloaded' : 'ui.batchSaved', { name: saved.name });
         }
       } catch (error) {
-        errorCount++;
-        if (groupingEnabled) groupError ||= error;
-        batchState.statuses[index] = 'error';
-        batchStatus.textContent = batchText('ui.batchError', {
-          message: error instanceof Error ? error.message : String(error),
-        });
-        if (groupingEnabled && (groupWritable || groupOutputName)) {
-          groupError = await discardIncompleteGroup(directory, groupOutputName, groupWritable, groupError);
-          groupWritable = null;
-          groupOutputName = '';
+        if (batchState.cancelRequested || error.name === 'AbortError') {
+          cancelled = true;
+          batchState.statuses[index] = 'cancelled';
+        } else {
+          errorCount++;
+          if (groupingEnabled) groupError ||= error;
+          batchState.statuses[index] = 'error';
+          batchStatus.textContent = batchText('ui.batchError', {
+            message: error instanceof Error ? error.message : String(error),
+          });
+          if (groupingEnabled && directory && (groupWritable || groupOutputName)) {
+            groupError = await discardIncompleteGroup(directory, groupOutputName, groupWritable, groupError);
+            groupWritable = null;
+            groupOutputName = '';
+          }
         }
       }
 
@@ -748,23 +1056,37 @@ batchStartBtn.addEventListener('click', async () => {
     }
 
     if (cancelled) {
-      if (groupWritable || groupOutputName) {
+      if (directory && (groupWritable || groupOutputName)) {
         cancellationCleanupError = await discardIncompleteGroup(directory, groupOutputName, groupWritable);
       }
       break;
     }
 
     if (groupingEnabled) {
-      if (!groupError && groupWritable) {
+      if (!groupError && (groupWritable || groupParts)) {
         try {
-          await groupWritable.close();
-          groupWritable = null;
-          batchState.completedOutputs.push(groupOutputName);
+          if (groupWritable) {
+            await groupWritable.close();
+            groupWritable = null;
+            batchState.completedOutputs.push(groupOutputName);
+            manifest[groupOutputName] = groupFingerprint;
+            await saveBatchManifest(directory, manifest);
+          } else {
+            const totalLength = groupParts.reduce((sum, part) => sum + part.length, 0);
+            const merged = new Uint8Array(totalLength);
+            let offset = 0;
+            for (const part of groupParts) {
+              merged.set(part, offset);
+              offset += part.length;
+            }
+            downloadBlob(new Blob([merged], { type: 'audio/mpeg' }), groupOutputName);
+            groupParts = null;
+          }
           savedCount++;
           for (let index = groupStart; index < groupEnd; index++) {
             batchState.statuses[index] = 'done';
           }
-          batchStatus.textContent = batchText('ui.batchGroupSaved', {
+          batchStatus.textContent = batchText(directory ? 'ui.batchGroupSaved' : 'ui.batchDownloaded', {
             group: groupNumber,
             name: groupOutputName,
           });
@@ -775,7 +1097,7 @@ batchStartBtn.addEventListener('click', async () => {
       }
       if (groupError) {
         failedGroupCount++;
-        if (groupWritable || groupOutputName) {
+        if (directory && (groupWritable || groupOutputName)) {
           groupError = await discardIncompleteGroup(directory, groupOutputName, groupWritable, groupError);
           groupWritable = null;
           groupOutputName = '';
@@ -798,44 +1120,56 @@ batchStartBtn.addEventListener('click', async () => {
     status === 'pending' || status === 'cancelled' || status === 'active'
   );
   batchState.running = false;
+  activeBatchAbort = null;
+  let finalStatus;
   if ((wasCancelled || cancelled) && hasUnprocessedFiles) {
     const cleanupMessage = cancellationCleanupError
       ? batchText('ui.batchError', { message: cancellationCleanupError.message })
       : '';
-    batchStatus.textContent = [t('ui.batchCancelled'), firstGroupFailure, cleanupMessage]
+    finalStatus = [t('ui.batchCancelled'), firstGroupFailure, cleanupMessage]
       .filter(Boolean)
       .join(' ');
   } else if (groupingEnabled && failedGroupCount) {
-    batchStatus.textContent = batchText('ui.batchGroupFinishedErrors', {
+    finalStatus = batchText('ui.batchGroupFinishedErrors', {
       success: savedCount,
       total: totalGroups,
       errors: failedGroupCount,
       detail: firstGroupFailure,
     });
   } else if (groupingEnabled) {
-    batchStatus.textContent = batchText('ui.batchGroupFinished', {
+    finalStatus = batchText('ui.batchGroupFinished', {
       success: savedCount,
       total: totalGroups,
     });
   } else if (errorCount) {
-    batchStatus.textContent = batchText('ui.batchFinishedErrors', {
+    finalStatus = batchText('ui.batchFinishedErrors', {
       success: savedCount,
       total: batchFiles.length,
       errors: errorCount,
     });
   } else {
-    batchStatus.textContent = batchText('ui.batchFinished', {
+    finalStatus = batchText('ui.batchFinished', {
       success: savedCount,
       total: batchFiles.length,
     });
   }
+  if (fsWarnings.length) {
+    finalStatus += ' ' + batchText('ui.batchFsWarning', { message: fsWarnings[0] });
+  }
+  batchStatus.textContent = finalStatus;
   updateBatchControls();
 });
 
 batchCancelBtn.addEventListener('click', () => {
   batchState.cancelRequested = true;
+  activeBatchAbort?.abort();
+  cancelActiveWorkerRequest();
   batchStatus.textContent = t('ui.batchCancelPending');
   updateBatchControls();
+});
+
+batchRate.addEventListener('input', () => {
+  batchRateVal.textContent = parseFloat(batchRate.value).toFixed(1);
 });
 
 uiLangEl.addEventListener('change', renderBatchFiles);

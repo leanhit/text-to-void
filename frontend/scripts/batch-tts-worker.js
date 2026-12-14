@@ -3,6 +3,7 @@ const modelIds = {
   en: 'Xenova/mms-tts-eng',
 };
 const pipelines = new Map();
+const cancelledRequests = new Set();
 let lamejsPromise;
 let transformersPromise;
 
@@ -93,13 +94,15 @@ async function getLameJs() {
   return lamejsPromise;
 }
 
-async function createMp3(text, language, pipeline, lamejs, id) {
+async function createMp3(text, language, pipeline, lamejs, id, volume = 1) {
+  const gain = Math.max(0, Math.min(1, Number.isFinite(volume) ? volume : 1));
   const chunks = splitText(text);
   let encoder = null;
   let sampleRate = null;
   const mp3Parts = [];
 
   for (let index = 0; index < chunks.length; index++) {
+    if (cancelledRequests.has(id)) throw new Error('Cancelled by user');
     self.postMessage({
       id,
       type: 'progress',
@@ -118,7 +121,7 @@ async function createMp3(text, language, pipeline, lamejs, id) {
 
     const pcm = new Int16Array(result.audio.length);
     for (let sampleIndex = 0; sampleIndex < result.audio.length; sampleIndex++) {
-      const sample = Math.max(-1, Math.min(1, result.audio[sampleIndex]));
+      const sample = Math.max(-1, Math.min(1, result.audio[sampleIndex] * gain));
       pcm[sampleIndex] = sample < 0 ? sample * 32768 : sample * 32767;
     }
     for (let offset = 0; offset < pcm.length; offset += 1152) {
@@ -127,14 +130,14 @@ async function createMp3(text, language, pipeline, lamejs, id) {
     }
   }
 
+  if (cancelledRequests.has(id)) throw new Error('Cancelled by user');
   self.postMessage({ id, type: 'progress', progress: { phase: 'encoding' } });
   const tail = encoder.flush();
   if (tail.length) mp3Parts.push(new Uint8Array(tail));
   return new Blob(mp3Parts, { type: 'audio/mpeg' });
 }
 
-self.addEventListener('message', async event => {
-  const { id, type, language, text } = event.data;
+async function handleRequest({ id, type, language, text, volume }) {
   try {
     const pipeline = await getPipeline(language, progress => {
       self.postMessage({ id, type: 'progress', progress });
@@ -145,7 +148,7 @@ self.addEventListener('message', async event => {
     }
 
     const lamejs = await getLameJs();
-    const blob = await createMp3(text, language, pipeline, lamejs, id);
+    const blob = await createMp3(text, language, pipeline, lamejs, id, volume);
     self.postMessage({ id, type: 'done', blob });
   } catch (error) {
     self.postMessage({
@@ -153,5 +156,33 @@ self.addEventListener('message', async event => {
       type: 'error',
       message: error instanceof Error ? error.message : String(error),
     });
+  } finally {
+    cancelledRequests.delete(id);
   }
+}
+
+const requestQueue = [];
+let processingQueue = false;
+
+async function processQueue() {
+  if (processingQueue) return;
+  processingQueue = true;
+  try {
+    while (requestQueue.length) {
+      await handleRequest(requestQueue.shift());
+    }
+  } finally {
+    processingQueue = false;
+  }
+}
+
+self.addEventListener('message', event => {
+  const { id, type } = event.data;
+  if (type === 'cancel') {
+    cancelledRequests.add(id);
+    self.postMessage({ id, type: 'error', message: 'Cancelled by user' });
+    return;
+  }
+  requestQueue.push(event.data);
+  processQueue();
 });

@@ -1,3 +1,6 @@
+import { decodeTextBytes, MAX_TEXT_FILE_BYTES, MAX_TEXT_FILES_PER_BATCH, MAX_TOTAL_TEXT_BYTES, utf8BytesUpperBound } from './text-decode.js';
+import { extractDocxText } from './docx-text.js';
+
 const textEl = document.getElementById('text');
 const langEl = document.getElementById('lang');
 const readerEngine = 'server';
@@ -255,29 +258,52 @@ clearBtn.onclick = () => {
 
 fileBtn.onclick = () => fileInput.click();
 async function readTextFile(file) {
-  if (typeof file.text === 'function') return file.text();
+  if (/\.docx$/i.test(file.name)) {
+    return extractDocxText(await file.arrayBuffer());
+  }
+  if (typeof file.arrayBuffer === 'function') {
+    return decodeTextBytes(await file.arrayBuffer());
+  }
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+    reader.onload = () => resolve(decodeTextBytes(reader.result));
     reader.onerror = () => reject(reader.error || new Error('Could not read the selected file'));
     reader.onabort = () => reject(new Error('Reading the selected file was interrupted'));
-    reader.readAsText(file);
+    reader.readAsArrayBuffer(file);
   });
 }
 
 window.addTextFiles = async function (list) {
   if (!list.length) return;
+  if (files.length + list.length > MAX_TEXT_FILES_PER_BATCH) {
+    statusEl.textContent = t('ui.tooManyFiles').replace('{max}', String(MAX_TEXT_FILES_PER_BATCH));
+    return { added: 0, errors: [statusEl.textContent] };
+  }
   statusEl.textContent = t('ui.reading') + list.length + t('ui.files');
   let added = 0;
   const errors = [];
+  const currentBytes = files.reduce((sum, f) => sum + utf8BytesUpperBound(f.text), 0);
+  let addedBytes = 0;
   for (const f of list) {
-    if (!/\.(txt|md)$/i.test(f.name)) {
+    if (!/\.(txt|md|docx)$/i.test(f.name)) {
       errors.push(t('ui.batchInvalidFile').replace('{name}', f.name));
+      continue;
+    }
+    if (f.size > MAX_TEXT_FILE_BYTES) {
+      errors.push(t('ui.fileTooLarge')
+        .replace('{name}', f.name)
+        .replace('{max}', String(Math.round(MAX_TEXT_FILE_BYTES / 1048576))));
       continue;
     }
     try {
       const text = await readTextFile(f);
+      if (currentBytes + addedBytes + utf8BytesUpperBound(text) > MAX_TOTAL_TEXT_BYTES) {
+        errors.push(t('ui.totalTooLarge')
+          .replace('{max}', String(Math.round(MAX_TOTAL_TEXT_BYTES / 1048576))));
+        continue;
+      }
       files.push({ name: f.name, text, audioUrl: null, prefetching: false });
+      addedBytes += utf8BytesUpperBound(text);
       added++;
       if (currentFile < 0) selectFile(0, false);
       else renderList();
@@ -502,20 +528,13 @@ function prefetchNext() {
   f.prefetchConfig = config;
   const audioPromise = readerEngine === 'local'
     ? createLocalMp3(text, langEl.value, { background: true })
-    : fetch('/tts', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
+    : fetchTtsAudio({
       text: f.text,
       lang: langEl.value,
       voice: voiceEl.value || '',
-      rate: '+0%', // tốc độ chỉnh bằng playbackRate ở player
-      volume: '+0%', // âm lượng chỉnh bằng player.volume
-    }),
-  }).then(r => {
-    if (!r.ok) throw new Error('HTTP ' + r.status);
-    return r.blob();
-  });
+      rate: '+0%',
+      volume: '+0%',
+    }, 1);
   f.prefetchPromise = audioPromise
     .then(blob => {
       if (files[next] === f && !isFileAudioCurrent(f, config, text)) {
@@ -530,6 +549,16 @@ function prefetchNext() {
     .catch(e => console.log('Prefetch lỗi:', e.message))
     .finally(() => { if (files[next]) files[next].prefetching = false; });
   return f.prefetchPromise;
+}
+
+async function fetchTtsAudio(requestBody, retries = 3) {
+  const res = await fetchTts('/tts', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(requestBody),
+  }, { retries });
+  if (!res.ok) throw httpError(await res.text(), res.status);
+  return res.blob();
 }
 
 async function downloadAudio() {
@@ -556,19 +585,13 @@ async function downloadAudio() {
       if (readerEngine === 'local') {
         blob = await createLocalMp3(text);
       } else {
-        const res = await fetch('/tts', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            text,
-            lang: langEl.value,
-            voice: voiceEl.value || '',
-            rate: '+0%',
-            volume: '+0%',
-          }),
-        });
-        if (!res.ok) throw new Error(await res.text());
-        blob = await res.blob();
+        blob = await fetchTtsAudio({
+          text,
+          lang: langEl.value,
+          voice: voiceEl.value || '',
+          rate: '+0%',
+          volume: '+0%',
+        }, 3);
       }
     }
 
@@ -672,13 +695,13 @@ async function playProgressively(text, requestBody, config) {
     const audioParts = [];
 
     try {
-      const response = await fetch('/tts-stream', {
+      const response = await fetchTts('/tts-stream', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(requestBody),
         signal: controller.signal,
-      });
-      if (!response.ok) throw new Error(await response.text());
+      }, { retries: 3 });
+      if (!response.ok) throw httpError(await response.text(), response.status);
 
       const expectedChunks = Number(response.headers.get('X-TTS-Chunk-Count'));
       if (!Number.isSafeInteger(expectedChunks) || expectedChunks < 1) {
@@ -909,18 +932,12 @@ async function play() {
         await playProgressively(text, requestBody, config);
         return;
       } catch (e) {
-        if (e.name === 'AbortError') throw e;
+        if (e.name === 'AbortError' || e.status === 503) throw e;
         console.log('Progressive playback failed, retrying full audio:', e.message);
       }
     }
 
-    const res = await fetch('/tts', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(requestBody),
-    });
-    if (!res.ok) throw new Error(await res.text());
-    const blob = await res.blob();
+    const blob = await fetchTtsAudio(requestBody, 3);
     storeGeneratedAudio(blob, config, text);
     if (currentFile >= 0 && files[currentFile]) {
       const file = files[currentFile];
@@ -970,6 +987,48 @@ player.addEventListener('ended', () => setPlayIcon(false));
 
 function isOnlinePlaying() {
   return !!(player.src && !player.paused && !player.ended);
+}
+
+// Retry riêng cho 503 (server bận): backoff mũ + jitter, tôn trọng Retry-After
+async function fetchTts(url, options, { retries = 3 } = {}) {
+  for (let attempt = 0; ; attempt++) {
+    if (options?.signal?.aborted) {
+      throw new DOMException('The operation was aborted', 'AbortError');
+    }
+    const res = await fetch(url, options);
+    if (res.status !== 503 || attempt >= retries) return res;
+    res.body?.cancel().catch(() => {});
+    const retryAfter = Number(res.headers.get('Retry-After'));
+    const base = Number.isFinite(retryAfter) && retryAfter > 0
+      ? retryAfter * 1000
+      : 1000 * 2 ** attempt;
+    const delay = base + Math.random() * 500;
+    const signal = options?.signal;
+    if (signal?.aborted) {
+      throw new DOMException('The operation was aborted', 'AbortError');
+    }
+    if (signal) {
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          signal.removeEventListener('abort', onAbort);
+          resolve();
+        }, delay);
+        const onAbort = () => {
+          clearTimeout(timer);
+          reject(new DOMException('The operation was aborted', 'AbortError'));
+        };
+        signal.addEventListener('abort', onAbort, { once: true });
+      });
+    } else {
+      await new Promise(r => setTimeout(r, delay));
+    }
+  }
+}
+
+function httpError(message, status) {
+  const error = new Error(message);
+  error.status = status;
+  return error;
 }
 
 function togglePlay() {
@@ -1026,4 +1085,4 @@ const QR_IMAGE = '/frontend/assets/qr.jpg';
 
 applyI18n();
 
-export { t, uiLangEl };
+export { t, uiLangEl, fetchTts, fetchTtsAudio, httpError };
