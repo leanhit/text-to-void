@@ -6,6 +6,56 @@ const { MsEdgeTTS, OUTPUT_FORMAT } = require('msedge-tts');
 const PORT = process.env.PORT || 3000;
 const FORMAT = OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3;
 const VISIT_COUNT_FILE = process.env.VISIT_COUNT_FILE || path.join(__dirname, 'visit-count.json');
+const MAX_BODY_BYTES = 2 * 1024 * 1024;
+const MAX_TTS_TEXT_LENGTH = 500000;
+const MAX_CONCURRENT_TTS = 3;
+const MAX_TTS_QUEUE = 8;
+const TTS_BUSY_RETRY_AFTER = '5';
+let activeTts = 0;
+const ttsQueue = [];
+
+function acquireTtsSlot(res) {
+  return new Promise((resolve, reject) => {
+    const waiter = {
+      grant: () => {
+        res.off('close', waiter.cancel);
+        if (res.destroyed) {
+          releaseTtsSlot();
+          reject(new Error('TTS cancelled'));
+          return;
+        }
+        resolve();
+      },
+      cancel: () => {
+        const index = ttsQueue.indexOf(waiter);
+        if (index < 0) return;
+        ttsQueue.splice(index, 1);
+        res.off('close', waiter.cancel);
+        reject(new Error('TTS cancelled'));
+      },
+    };
+    if (activeTts < MAX_CONCURRENT_TTS) {
+      activeTts++;
+      waiter.grant();
+      return;
+    }
+    if (ttsQueue.length >= MAX_TTS_QUEUE) {
+      reject(new Error('TTS busy'));
+      return;
+    }
+    res.once('close', waiter.cancel);
+    ttsQueue.push(waiter);
+  });
+}
+
+function releaseTtsSlot() {
+  activeTts--;
+  const next = ttsQueue.shift();
+  if (next) {
+    activeTts++;
+    next.grant();
+  }
+}
 let visitCount = 0;
 let visitWriteQueue = Promise.resolve();
 
@@ -45,7 +95,7 @@ function splitText(text, maxLen = 1800) {
     if (cut < maxLen * 0.5) cut = rest.lastIndexOf('!', maxLen);
     if (cut < maxLen * 0.5) cut = rest.lastIndexOf('?', maxLen);
     if (cut < maxLen * 0.5) cut = rest.lastIndexOf('\n', maxLen);
-    if (cut < 50) cut = maxLen;
+    if (cut < 50) cut = maxLen - 1;
     chunks.push(rest.slice(0, cut + 1));
     rest = rest.slice(cut + 1).trim();
   }
@@ -108,12 +158,14 @@ async function synthGoogleChunk(text, lang = 'vi') {
   return Buffer.from(await r.arrayBuffer());
 }
 
-async function synthGoogle(text, lang = 'vi') {
+async function synthGoogle(text, lang = 'vi', isAlive = () => true) {
   const parts = [];
   for (const c of splitText(text, 190)) {
+    if (!isAlive()) throw new Error('TTS cancelled');
     parts.push(await synthGoogleChunk(c, lang));
     await new Promise(r2 => setTimeout(r2, 80));
   }
+  if (!isAlive()) throw new Error('TTS cancelled');
   return Buffer.concat(parts);
 }
 
@@ -153,6 +205,7 @@ function writeResponse(res, chunk) {
 }
 
 async function streamTts(res, { text, voice, lang, prosody }) {
+  if (res.destroyed) return;
   const chunks = splitText(text);
   let googleChunks = null;
   let firstAudio;
@@ -250,23 +303,57 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (req.method === 'POST' && url.pathname === '/tts-stream') {
-    let body = '';
-    req.on('data', c => body += c);
+    const contentLength = Number(req.headers['content-length']);
+    if (contentLength > MAX_BODY_BYTES) {
+      res.writeHead(413, { Connection: 'close' }); res.end('body too large'); return;
+    }
+    const bodyChunks = [];
+    let bodyBytes = 0;
+    let bodyTooLarge = false;
+    req.on('data', c => {
+      if (bodyTooLarge) return;
+      bodyBytes += c.length;
+      if (bodyBytes > MAX_BODY_BYTES) {
+        bodyTooLarge = true;
+        res.writeHead(413, { Connection: 'close' }); res.end('body too large');
+        return;
+      }
+      bodyChunks.push(c);
+    });
     req.on('end', async () => {
+      if (bodyTooLarge) return;
       try {
+        const body = Buffer.concat(bodyChunks).toString('utf8');
         const { text, voice, lang, rate, pitch, volume } = JSON.parse(body || '{}');
         if (!text || !text.trim()) {
           res.writeHead(400); res.end('missing text'); return;
         }
-        const resolvedVoice = await resolveVoice(voice, lang);
-        const prosody = {
-          rate: rate !== undefined ? String(rate) : '+0%',
-          pitch: pitch !== undefined ? String(pitch) : '+0Hz',
-          volume: volume !== undefined ? String(volume) : '+0%',
-        };
-        console.log('Streaming TTS request:', text.length, 'chars | voice:', resolvedVoice, '| lang:', lang);
-        await streamTts(res, { text, voice: resolvedVoice, lang, prosody });
+        if (text.length > MAX_TTS_TEXT_LENGTH) {
+          res.writeHead(400); res.end('text too long'); return;
+        }
+        await acquireTtsSlot(res);
+        try {
+          const resolvedVoice = await resolveVoice(voice, lang);
+          const prosody = {
+            rate: rate !== undefined ? String(rate) : '+0%',
+            pitch: pitch !== undefined ? String(pitch) : '+0Hz',
+            volume: volume !== undefined ? String(volume) : '+0%',
+          };
+          console.log('Streaming TTS request:', text.length, 'chars | voice:', resolvedVoice, '| lang:', lang);
+          await streamTts(res, { text, voice: resolvedVoice, lang, prosody });
+        } finally {
+          releaseTtsSlot();
+        }
       } catch (e) {
+        if (e.message === 'TTS cancelled') return;
+        if (e.message === 'TTS busy' && !res.headersSent) {
+          res.writeHead(503, {
+            'Content-Type': 'text/plain; charset=utf-8',
+            'Retry-After': TTS_BUSY_RETRY_AFTER,
+          });
+          res.end('TTS busy, try again later');
+          return;
+        }
         console.log('TTS stream error:', e.message);
         if (!res.headersSent) {
           res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
@@ -280,49 +367,85 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (req.method === 'POST' && url.pathname === '/tts') {
-    let body = '';
-    req.on('data', c => body += c);
+    const contentLength = Number(req.headers['content-length']);
+    if (contentLength > MAX_BODY_BYTES) {
+      res.writeHead(413, { Connection: 'close' }); res.end('body too large'); return;
+    }
+    const bodyChunks = [];
+    let bodyBytes = 0;
+    let bodyTooLarge = false;
+    req.on('data', c => {
+      if (bodyTooLarge) return;
+      bodyBytes += c.length;
+      if (bodyBytes > MAX_BODY_BYTES) {
+        bodyTooLarge = true;
+        res.writeHead(413, { Connection: 'close' }); res.end('body too large');
+        return;
+      }
+      bodyChunks.push(c);
+    });
     req.on('end', async () => {
+      if (bodyTooLarge) return;
       try {
+        const body = Buffer.concat(bodyChunks).toString('utf8');
         const { text, voice, lang, rate, pitch, volume } = JSON.parse(body || '{}');
         console.log('TTS request:', (text || '').length, 'chars | voice:', voice, '| lang:', lang);
         if (!text || !text.trim()) {
           res.writeHead(400); res.end('missing text'); return;
         }
-        const prosody = {
-          rate: rate !== undefined ? String(rate) : '+0%',
-          pitch: pitch !== undefined ? String(pitch) : '+0Hz',
-          volume: volume !== undefined ? String(volume) : '+0%',
-        };
-        // Không chỉ định giọng -> tự chọn giọng đầu tiên theo ngôn ngữ
-        const resolvedVoice = await resolveVoice(voice, lang);
-        const chunks = splitText(text);
-        const buffers = [];
-        let edgeFailed = false;
-        for (const c of chunks) {
-          try {
-            buffers.push(await synthChunkEdge(c, resolvedVoice, prosody));
-          } catch (e) {
-            console.log('Edge failed, redo whole file with Google TTS for consistent voice');
-            edgeFailed = true;
-            break;
+        if (text.length > MAX_TTS_TEXT_LENGTH) {
+          res.writeHead(400); res.end('text too long'); return;
+        }
+        await acquireTtsSlot(res);
+        try {
+          const prosody = {
+            rate: rate !== undefined ? String(rate) : '+0%',
+            pitch: pitch !== undefined ? String(pitch) : '+0Hz',
+            volume: volume !== undefined ? String(volume) : '+0%',
+          };
+          // Không chỉ định giọng -> tự chọn giọng đầu tiên theo ngôn ngữ
+          const resolvedVoice = await resolveVoice(voice, lang);
+          const chunks = splitText(text);
+          const buffers = [];
+          let edgeFailed = false;
+          for (const c of chunks) {
+            if (res.destroyed) return;
+            try {
+              buffers.push(await synthChunkEdge(c, resolvedVoice, prosody));
+            } catch (e) {
+              console.log('Edge failed, redo whole file with Google TTS for consistent voice');
+              edgeFailed = true;
+              break;
+            }
+            console.log('Progress:', buffers.length + '/' + chunks.length);
           }
-          console.log('Progress:', buffers.length + '/' + chunks.length);
+          if (res.destroyed) return;
+          let audio;
+          if (edgeFailed) {
+            audio = await synthGoogle(text, lang || 'vi', () => !res.destroyed);
+          } else {
+            audio = Buffer.concat(buffers);
+          }
+          console.log('TTS done:', audio.length, 'bytes, engine:', edgeFailed ? 'google' : 'edge');
+          res.writeHead(200, {
+            'Content-Type': 'audio/mpeg',
+            'Content-Length': audio.length,
+            'Access-Control-Allow-Origin': '*',
+          });
+          res.end(audio);
+        } finally {
+          releaseTtsSlot();
         }
-        let audio;
-        if (edgeFailed) {
-          audio = await synthGoogle(text, lang || 'vi');
-        } else {
-          audio = Buffer.concat(buffers);
-        }
-        console.log('TTS done:', audio.length, 'bytes, engine:', edgeFailed ? 'google' : 'edge');
-        res.writeHead(200, {
-          'Content-Type': 'audio/mpeg',
-          'Content-Length': audio.length,
-          'Access-Control-Allow-Origin': '*',
-        });
-        res.end(audio);
       } catch (e) {
+        if (e.message === 'TTS cancelled') return;
+        if (e.message === 'TTS busy' && !res.headersSent) {
+          res.writeHead(503, {
+            'Content-Type': 'text/plain; charset=utf-8',
+            'Retry-After': TTS_BUSY_RETRY_AFTER,
+          });
+          res.end('TTS busy, try again later');
+          return;
+        }
         console.log('TTS error:', e.message);
         res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
         res.end('TTS error: ' + e.message);
@@ -376,4 +499,18 @@ async function startServer() {
   });
 }
 
-startServer();
+if (require.main === module) {
+  startServer();
+}
+
+module.exports = {
+  server,
+  startServer,
+  splitText,
+  frameAudio,
+  frameStreamError,
+  loadVisitCount,
+  recordVisit,
+  acquireTtsSlot,
+  releaseTtsSlot,
+};
