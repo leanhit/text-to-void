@@ -94,6 +94,10 @@
   .batch-voice-row[hidden] { display: none; }
   .batch-language-row select, .batch-voice-row select, .batch-engine-row select { width: 100%; }
   #batchEngineHint { margin: 6px 0 0; }
+  .batch-group-options { display: flex; align-items: end; gap: 16px; margin-top: 16px; flex-wrap: wrap; }
+  .batch-group-toggle { flex-direction: row; align-items: center; gap: 8px; }
+  .batch-group-size-row { width: 140px; }
+  .batch-group-size-row input { width: 100%; }
   .batch-input-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: start; margin-top: 16px; }
   .batch-file-actions { min-width: 0; }
   .batch-folder-row { justify-content: flex-start; margin: 0; flex-wrap: nowrap; min-width: 0; }
@@ -130,6 +134,8 @@
     .batch-modal-content { padding: 16px; }
     .batch-conversion-options { grid-template-columns: 1fr; }
     .batch-engine-row { grid-column: auto; }
+    .batch-group-options { align-items: stretch; }
+    .batch-group-size-row { width: 100%; }
     .batch-input-actions { grid-template-columns: 1fr; }
     .batch-actions { justify-content: stretch; }
     .batch-actions button { flex: 1 1 auto; }

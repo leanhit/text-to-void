@@ -121,6 +121,17 @@
       </label>
     </div>
     <p id="batchEngineHint" class="hint" data-i18n="ui.batchLocalPrivacy">Văn bản được xử lý trong trình duyệt và không gửi lên server.</p>
+    <div class="batch-group-options">
+      <label class="batch-group-toggle">
+        <input id="batchGroupEnabled" type="checkbox">
+        <span data-i18n="ui.batchGroupEnable">Gộp nhiều tệp văn bản thành một MP3</span>
+      </label>
+      <label class="batch-group-size-row">
+        <span data-i18n="ui.batchGroupSize">Số tệp mỗi MP3</span>
+        <input id="batchGroupSize" type="number" min="2" step="1" value="5" disabled>
+      </label>
+    </div>
+    <p class="hint" data-i18n="ui.batchGroupHint">Khi bật, mỗi nhóm tạo một MP3 thay vì lưu riêng từng tệp. Ghép theo thứ tự danh sách; nhóm cuối có thể ít tệp hơn. Nhóm có tệp lỗi sẽ không được lưu.</p>
     <div class="batch-input-actions">
       <div class="batch-file-actions">
         <button id="batchFilesBtn" type="button" data-i18n="ui.batchChooseFiles">Chọn tệp .txt hoặc .md</button>
@@ -135,8 +146,10 @@
     <div id="batchFileList" class="batch-file-list" aria-live="polite"></div>
     <progress id="batchProgress" max="1" value="0"></progress>
     <p id="batchStatus" class="batch-status" aria-live="polite"></p>
+    <p class="hint" data-i18n="ui.batchMergeHint">Ghép các tệp MP3 thành công từ lần chuyển đổi gần nhất, theo thứ tự danh sách.</p>
     <div class="batch-actions">
       <button id="batchCancelBtn" class="danger" type="button" data-i18n-title="ui.batchCancelWork" data-i18n-aria="ui.batchCancelWork" title="Hủy chuyển đổi" aria-label="Hủy chuyển đổi" hidden>⏹</button>
+      <button id="batchMergeBtn" type="button" data-i18n="ui.batchMerge" disabled>Ghép MP3 đã tạo</button>
       <button id="batchStartBtn" class="primary" type="button" data-i18n-title="ui.batchStart" data-i18n-aria="ui.batchStart" title="Bắt đầu chuyển đổi" aria-label="Bắt đầu chuyển đổi" disabled>🔄</button>
     </div>
   </div>
