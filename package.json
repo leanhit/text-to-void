@@ -4,7 +4,8 @@
   "description": "Web app doc van ban thanh tieng noi (TTS)",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "test": "node --test"
   },
   "keywords": [],
   "author": "",
