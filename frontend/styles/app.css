@@ -94,12 +94,12 @@
   .batch-voice-row[hidden] { display: none; }
   .batch-language-row select, .batch-voice-row select, .batch-engine-row select { width: 100%; }
   #batchEngineHint { margin: 6px 0 0; }
-  .batch-group-options { display: flex; align-items: end; gap: 16px; margin-top: 16px; flex-wrap: wrap; }
+  .batch-group-options { display: flex; align-items: center; gap: 16px; margin-top: 16px; flex-wrap: wrap; }
   .batch-group-toggle { flex-direction: row; align-items: center; gap: 8px; }
-  .batch-group-size-row { width: 140px; }
-  .batch-group-size-row input { width: 100%; }
+  .batch-group-size-row { width: auto; flex-direction: row; align-items: center; gap: 6px; white-space: nowrap; }
+  .batch-group-size-row input { width: 56px; padding: 4px 6px; }
   .batch-input-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: start; margin-top: 16px; }
-  .batch-file-actions { min-width: 0; }
+  .batch-file-actions { min-width: 0; display: flex; gap: 8px; align-items: center; }
   .batch-folder-row { justify-content: flex-start; margin: 0; flex-wrap: nowrap; min-width: 0; }
   .batch-folder-row .hint { margin-top: 0; overflow-wrap: anywhere; }
   .batch-folder-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: #bac2de; }

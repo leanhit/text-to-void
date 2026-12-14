@@ -148,13 +148,14 @@
     </div>
     <div class="batch-input-actions">
       <div class="batch-file-actions">
-        <button id="batchFilesBtn" type="button" data-i18n="ui.batchChooseFiles">Chọn tệp .txt hoặc .md</button>
-        <button id="batchDirInputBtn" type="button" data-i18n="ui.batchChooseTextFolder">Chọn thư mục văn bản</button>
+        <button id="batchFilesBtn" class="nav" type="button" data-i18n-title="ui.batchChooseFiles" data-i18n-aria="ui.batchChooseFiles" title="Chọn tệp .txt hoặc .md">📄</button>
+        <button id="batchDirInputBtn" class="nav" type="button" data-i18n-title="ui.batchChooseTextFolder" data-i18n-aria="ui.batchChooseTextFolder" title="Chọn thư mục văn bản">📁</button>
+        <button id="batchClearBtn" class="nav" type="button" data-i18n-title="ui.batchClearAll" data-i18n-aria="ui.batchClearAll" title="Xóa tất cả" hidden>🗑</button>
         <input type="file" id="batchFileInput" accept=".txt,.md,.docx,text/plain" multiple hidden>
         <input type="file" id="batchDirInput" webkitdirectory hidden>
       </div>
       <div class="batch-folder-row">
-        <button id="batchFolderBtn" type="button" data-i18n="ui.batchChooseFolder">Chọn thư mục lưu</button>
+        <button id="batchFolderBtn" class="nav" type="button" data-i18n-title="ui.batchChooseFolder" data-i18n-aria="ui.batchChooseFolder" title="Chọn thư mục lưu">📂</button>
         <span id="batchFolderName" class="hint batch-folder-name" data-i18n="ui.batchNoFolder" aria-live="polite">Chưa chọn thư mục</span>
       </div>
     </div>
@@ -165,7 +166,7 @@
     <p class="hint" data-i18n="ui.batchMergeHint">Ghép các tệp MP3 thành công từ lần chuyển đổi gần nhất, theo thứ tự danh sách.</p>
     <div class="batch-actions">
       <button id="batchCancelBtn" class="danger" type="button" data-i18n-title="ui.batchCancelWork" data-i18n-aria="ui.batchCancelWork" title="Hủy chuyển đổi" aria-label="Hủy chuyển đổi" hidden>⏹</button>
-      <button id="batchMergeBtn" type="button" data-i18n="ui.batchMerge" disabled>Ghép MP3 đã tạo</button>
+      <button id="batchMergeBtn" class="nav" type="button" data-i18n-title="ui.batchMerge" data-i18n-aria="ui.batchMerge" title="Ghép MP3 đã tạo" disabled>🔗</button>
       <button id="batchStartBtn" class="primary" type="button" data-i18n-title="ui.batchStart" data-i18n-aria="ui.batchStart" title="Bắt đầu chuyển đổi" aria-label="Bắt đầu chuyển đổi" disabled>🔄</button>
     </div>
   </div>

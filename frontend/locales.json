@@ -66,6 +66,7 @@
     "ui.batchLoadingModel": "Đang tải mô hình giọng đọc...",
     "ui.batchPreparingWorker": "Đang khởi tạo mô hình trên thiết bị. Lần đầu có thể cần thời gian tải mô hình...",
     "ui.batchServerProcessing": "Đang tạo giọng qua server bằng Microsoft Edge TTS: {name} — đã chạy {elapsed}.",
+    "ui.batchServerFallback": "Luồng TTS lỗi; đang thử lại toàn tệp.",
     "ui.batchGeneratingChunk": "Đang tạo giọng đoạn {current}/{total} — đã chạy {elapsed}.",
     "ui.batchEncoding": "Đang mã hóa MP3 — đã chạy {elapsed}.",
     "ui.batchChunkProgress": "Đang tạo đoạn {current}/{total}",
@@ -117,7 +118,8 @@
     "ui.fileTooLarge": "Tệp {name} quá lớn (tối đa {max} MB).",
     "ui.tooManyFiles": "Tối đa {max} tệp trong danh sách.",
     "ui.totalTooLarge": "Tổng dung lượng văn bản vượt quá {max} MB — hãy bớt tệp.",
-    "ui.batchFsWarning": "Cảnh báo filesystem: {message}"
+    "ui.batchFsWarning": "Cảnh báo filesystem: {message}",
+    "ui.batchClearAll": "Xóa tất cả"
   },
   "en": {
     "ui.title": "Text to Speech",
@@ -186,6 +188,7 @@
     "ui.batchLoadingModel": "Loading speech model...",
     "ui.batchPreparingWorker": "Preparing the on-device model. The first download may take a while...",
     "ui.batchServerProcessing": "Generating speech via Microsoft Edge TTS on the server: {name} — elapsed {elapsed}.",
+    "ui.batchServerFallback": "TTS stream failed; retrying the complete file.",
     "ui.batchGeneratingChunk": "Generating speech chunk {current}/{total} — elapsed {elapsed}.",
     "ui.batchEncoding": "Encoding MP3 — elapsed {elapsed}.",
     "ui.batchChunkProgress": "Generating chunk {current}/{total}",
@@ -237,6 +240,7 @@
     "ui.fileTooLarge": "File {name} is too large (max {max} MB).",
     "ui.tooManyFiles": "At most {max} files in the list.",
     "ui.totalTooLarge": "Total text size exceeds {max} MB — remove some files.",
-    "ui.batchFsWarning": "Filesystem warning: {message}"
+    "ui.batchFsWarning": "Filesystem warning: {message}",
+    "ui.batchClearAll": "Remove all"
   }
 }

@@ -12,6 +12,7 @@ const batchVoiceSelect = document.getElementById('batchVoice');
 const batchEngineSelect = document.getElementById('batchEngine');
 const batchEngineHint = document.getElementById('batchEngineHint');
 const batchFilesBtn = document.getElementById('batchFilesBtn');
+const batchClearBtn = document.getElementById('batchClearBtn');
 const batchFileInput = document.getElementById('batchFileInput');
 const batchFolderBtn = document.getElementById('batchFolderBtn');
 const batchFolderName = document.getElementById('batchFolderName');
@@ -252,6 +253,7 @@ function updateBatchControls() {
     || batchState.completedOutputs.length < 2;
   batchCancelBtn.hidden = !batchState.running;
   batchCancelBtn.disabled = batchState.cancelRequested;
+  batchClearBtn.hidden = busy || !hasFiles;
 }
 
 function renderBatchFiles() {
@@ -336,6 +338,17 @@ updateBatchEngineHint();
 updateBatchVoiceControl();
 
 batchFilesBtn.addEventListener('click', () => batchFileInput.click());
+
+batchClearBtn.addEventListener('click', () => {
+  batchState.files = [];
+  batchState.statuses = [];
+  batchState.completedOutputs = [];
+  batchProgress.max = 1;
+  batchProgress.value = 0;
+  renderBatchFiles();
+  updateBatchControls();
+  batchStatus.textContent = t('ui.batchNoFiles');
+});
 
 async function readBatchTextFile(file) {
   if (/\.docx$/i.test(file.webkitRelativePath || file.name)) {
@@ -779,20 +792,50 @@ async function createBatchAudio(file, index, total, language, engine, signal) {
   try {
     if (engine === 'server') {
       batchProgress.removeAttribute('value');
+      let retryingWholeFile = false;
       const updateStatus = (chunkInfo = '') => {
         batchStatus.textContent = batchText('ui.batchServerProcessing', {
           name: file.name,
           elapsed: elapsedTime(Date.now() - startedAt),
-        }) + chunkInfo;
+        }) + (retryingWholeFile
+          ? ' ' + batchText('ui.batchServerFallback', { name: file.name })
+          : chunkInfo);
       };
       updateStatus();
       phaseTimer = window.setInterval(() => updateStatus(), 1000);
-      const blob = await streamTtsToBlob(file.text, language, batchProsody(), signal,
-        (current, expected) => {
-          updateStatus(expected
-            ? ' ' + batchText('ui.batchChunkProgress', { current, total: expected })
-            : '');
-        });
+      let blob;
+      try {
+        blob = await streamTtsToBlob(file.text, language, batchProsody(), signal,
+          (current, expected) => {
+            updateStatus(expected
+              ? ' ' + batchText('ui.batchChunkProgress', { current, total: expected })
+              : '');
+          });
+      } catch (error) {
+        if (signal.aborted || error.name === 'AbortError' || error.status === 503
+            || (Number.isInteger(error.status) && error.status < 500)) {
+          throw error;
+        }
+        retryingWholeFile = true;
+        updateStatus();
+        const response = await fetchTts('/tts', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            text: file.text,
+            lang: language,
+            voice: batchVoiceSelect.value,
+            ...batchProsody(),
+          }),
+          signal,
+        }, { retries: 3 });
+        if (!response.ok) {
+          const message = await response.text();
+          throw httpError(message || `TTS request failed (HTTP ${response.status})`, response.status);
+        }
+        blob = await response.blob();
+        if (!blob.size) throw new Error('TTS server returned an empty audio file');
+      }
       return blob;
     }
 

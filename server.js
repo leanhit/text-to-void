@@ -116,6 +116,14 @@ function synthChunk(tts, text, prosody) {
 // Kết nối Edge TTS dùng lại, cache theo từng giọng — bắt tay WS rất chậm
 // nên mỗi giọng chỉ tạo kết nối 1 lần rồi tái sử dụng
 const edgeMap = new Map(); // voice -> MsEdgeTTS
+const edgeLocks = new Map(); // voice -> Promise (serialize toStream trên 1 WS)
+
+function withEdgeLock(voice, fn) {
+  const prev = edgeLocks.get(voice) || Promise.resolve();
+  const run = prev.then(fn, fn);
+  edgeLocks.set(voice, run.catch(() => {}));
+  return run;
+}
 
 async function getEdge(voice) {
   const v = voice || 'vi-VN-HoaiMyNeural';
@@ -133,17 +141,37 @@ async function dropEdge(voice) {
   if (t) { try { await t.close(); } catch {} }
 }
 
+// Circuit breaker: Edge bị throttle thì nghỉ, tránh phí thời gian retry vô ích
+let edgeFailCount = 0;
+let edgeCooldownUntil = 0;
+const EDGE_FAIL_THRESHOLD = 6;
+const EDGE_COOLDOWN_MS = 60000;
+
 async function synthChunkEdge(chunk, voice, prosody) {
+  if (Date.now() < edgeCooldownUntil) {
+    throw new Error('Edge TTS cooling down');
+  }
   let lastErr = null;
-  for (let attempt = 0; attempt < 2; attempt++) {
+  for (let attempt = 0; attempt < 3; attempt++) {
     try {
       const t = await getEdge(voice);
-      return await synthChunk(t, chunk, prosody);
+      const lockKey = voice || 'vi-VN-HoaiMyNeural';
+      // 1 WS chỉ xử lý 1 synthesis tại 1 thời điểm — tránh đan xen message
+      const audio = await withEdgeLock(lockKey, () => synthChunk(t, chunk, prosody));
+      edgeFailCount = 0;
+      return audio;
     } catch (e) {
       lastErr = e;
+      edgeFailCount++;
       console.log('Edge chunk failed (attempt ' + (attempt + 1) + '):', e.message);
       await dropEdge(voice); // buộc tạo lại kết nối ở lần thử sau
+      if (attempt < 2) await new Promise(r => setTimeout(r, 400 * (attempt + 1)));
     }
+  }
+  if (edgeFailCount >= EDGE_FAIL_THRESHOLD) {
+    edgeCooldownUntil = Date.now() + EDGE_COOLDOWN_MS;
+    edgeFailCount = 0;
+    console.log('Edge TTS circuit open: cooling down', EDGE_COOLDOWN_MS / 1000, 's');
   }
   throw lastErr;
 }
