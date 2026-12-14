@@ -318,6 +318,18 @@ batchEngineSelect.addEventListener('change', () => {
 });
 batchGroupEnabled.addEventListener('change', updateBatchControls);
 batchSkipExisting.addEventListener('change', updateBatchControls);
+
+// Ghi nhớ tùy chọn qua các lần reload
+try {
+  batchGroupEnabled.checked = localStorage.getItem('batchGroupEnabled') === '1';
+  batchSkipExisting.checked = localStorage.getItem('batchSkipExisting') === '1';
+} catch {}
+batchGroupEnabled.addEventListener('change', () => {
+  try { localStorage.setItem('batchGroupEnabled', batchGroupEnabled.checked ? '1' : '0'); } catch {}
+});
+batchSkipExisting.addEventListener('change', () => {
+  try { localStorage.setItem('batchSkipExisting', batchSkipExisting.checked ? '1' : '0'); } catch {}
+});
 batchLangSelect.addEventListener('change', () => {
   const localOption = batchEngineSelect.querySelector('option[value="local"]');
   const supportsLocalLanguage = ['vi', 'en'].includes(batchLangSelect.value);
