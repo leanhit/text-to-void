@@ -1,6 +1,7 @@
 import { t, uiLangEl, fetchTts, httpError } from './app.js';
 import { decodeTextBytes, MAX_TEXT_FILE_BYTES, MAX_TEXT_FILES_PER_BATCH, MAX_TOTAL_TEXT_BYTES, utf8BytesUpperBound } from './text-decode.js';
 import { extractDocxText } from './docx-text.js';
+import { getPaidConfig, paidVoicesUrl, synthesizePaid } from './paid-tts.js';
 
 const readerTab = document.getElementById('readerTab');
 const batchTab = document.getElementById('batchTab');
@@ -174,7 +175,10 @@ for (const tab of [readerTab, batchTab]) {
 }
 
 function updateBatchEngineHint() {
-  const key = batchEngineSelect.value === 'server' ? 'ui.batchServerPrivacy' : 'ui.batchLocalPrivacy';
+  const engine = batchEngineSelect.value;
+  const key = engine === 'server' ? 'ui.batchServerPrivacy'
+    : engine === 'paid' ? 'ui.batchPaidPrivacy'
+    : 'ui.batchLocalPrivacy';
   batchEngineHint.dataset.i18n = key;
   batchEngineHint.textContent = t(key);
 }
@@ -185,7 +189,8 @@ async function loadBatchVoices() {
   batchVoiceSelect.replaceChildren(new Option(t('ui.batchVoiceLoading'), ''));
   batchVoiceSelect.disabled = batchState.running;
   try {
-    const response = await fetch('/voices');
+    const usePaidVoices = batchEngineSelect.value === 'paid' && paidVoicesUrl();
+    const response = await fetch(usePaidVoices || '/voices');
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const voices = await response.json();
     if (!Array.isArray(voices)) throw new Error('Invalid voice list response');
@@ -219,13 +224,13 @@ async function loadBatchVoices() {
     });
   } finally {
     if (requestId === voiceLoadRequestId) {
-      batchVoiceSelect.disabled = batchState.running || batchEngineSelect.value !== 'server';
+      batchVoiceSelect.disabled = batchState.running || !['server', 'paid'].includes(batchEngineSelect.value);
     }
   }
 }
 
 function updateBatchVoiceControl() {
-  const serverMode = batchEngineSelect.value === 'server';
+  const serverMode = ['server', 'paid'].includes(batchEngineSelect.value);
   batchVoiceControl.hidden = !serverMode;
   batchVoiceSelect.disabled = batchState.running || !serverMode;
   if (serverMode) loadBatchVoices();
@@ -242,7 +247,7 @@ function updateBatchControls() {
   batchDirInput.disabled = busy;
   batchLangSelect.disabled = busy;
   batchEngineSelect.disabled = busy;
-  batchVoiceSelect.disabled = busy || batchEngineSelect.value !== 'server';
+  batchVoiceSelect.disabled = busy || !['server', 'paid'].includes(batchEngineSelect.value);
   batchGroupEnabled.disabled = busy;
   batchGroupSize.disabled = busy || !batchGroupEnabled.checked;
   batchSkipExisting.disabled = busy || !batchState.directory;
@@ -315,7 +320,29 @@ batchEngineSelect.addEventListener('change', () => {
   updateBatchEngineHint();
   updateBatchVoiceControl();
   updateBatchControls();
+  if (batchEngineSelect.value === 'paid' && !getPaidConfig() && !batchState.running) {
+    batchStatus.textContent = t('ui.paidNoKey');
+  }
+  updatePaidOptionState();
 });
+const batchPaidOption = batchEngineSelect.querySelector('option[value="paid"]');
+function updatePaidOptionState() {
+  const valid = Boolean(getPaidConfig());
+  if (batchPaidOption) batchPaidOption.disabled = !valid;
+  if (!valid && batchEngineSelect.value === 'paid') {
+    batchEngineSelect.value = 'server';
+    updateBatchEngineHint();
+    updateBatchVoiceControl();
+  }
+  updateBatchControls();
+}
+
+document.addEventListener('paidconfigchange', () => {
+  updatePaidOptionState();
+  if (['server', 'paid'].includes(batchEngineSelect.value)) loadBatchVoices();
+});
+updatePaidOptionState();
+
 batchGroupEnabled.addEventListener('change', updateBatchControls);
 batchSkipExisting.addEventListener('change', updateBatchControls);
 
@@ -802,6 +829,30 @@ async function createBatchAudio(file, index, total, language, engine, signal) {
   const startedAt = Date.now();
   let phaseTimer = null;
   try {
+    if (engine === 'paid') {
+      batchProgress.removeAttribute('value');
+      const updateStatus = () => {
+        batchStatus.textContent = batchText('ui.batchProcessing', {
+          current: index + 1,
+          total,
+          name: file.name,
+        }) + ' ' + batchText('ui.batchGeneratingChunk', {
+          current: 1,
+          total: 1,
+          elapsed: elapsedTime(Date.now() - startedAt),
+        });
+      };
+      updateStatus();
+      phaseTimer = window.setInterval(updateStatus, 1000);
+      const prosody = batchProsody();
+      return await synthesizePaid(file.text, {
+        lang: language,
+        voice: batchVoiceSelect.value,
+        rate: prosody.rate,
+        volume: prosody.volume,
+        signal,
+      });
+    }
     if (engine === 'server') {
       batchProgress.removeAttribute('value');
       let retryingWholeFile = false;
@@ -912,6 +963,10 @@ batchStartBtn.addEventListener('click', async () => {
   const batchFiles = batchState.files.map(file => ({ name: file.name, text: file.text }));
   const language = batchLangSelect.value;
   const engine = batchEngineSelect.value;
+  if (engine === 'paid' && !getPaidConfig()) {
+    batchStatus.textContent = t('ui.paidNoKey');
+    return;
+  }
   const directory = batchState.directory;
   const skipExisting = batchSkipExisting.checked && Boolean(directory);
   const reservedNames = new Set();

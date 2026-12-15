@@ -1,10 +1,13 @@
 import { decodeTextBytes, MAX_TEXT_FILE_BYTES, MAX_TEXT_FILES_PER_BATCH, MAX_TOTAL_TEXT_BYTES, utf8BytesUpperBound } from './text-decode.js';
 import { extractDocxText } from './docx-text.js';
+import { getPaidConfig, paidConfigKey, paidVoicesUrl, synthesizePaid } from './paid-tts.js';
 
 const textEl = document.getElementById('text');
 const langEl = document.getElementById('lang');
 const readerEngine = 'server';
 const voiceEl = document.getElementById('voice');
+const readerEngineControl = document.getElementById('readerEngineControl');
+const readerEngineSelect = document.getElementById('readerEngine');
 const rateEl = document.getElementById('rate');
 const volumeEl = document.getElementById('volume');
 const rateVal = document.getElementById('rateVal');
@@ -80,11 +83,16 @@ const LOCAL_MODEL_IDS = {
 const localPipelines = new Map();
 let lameJsPromise = null;
 
+function readerEngineMode() {
+  return readerEngineSelect.value === 'paid' && getPaidConfig() ? 'paid' : 'server';
+}
+
 function audioConfigKey() {
   return JSON.stringify({
-    engine: readerEngine,
+    engine: readerEngineMode(),
     lang: langEl.value,
     voice: voiceEl.value,
+    paid: paidConfigKey(),
   });
 }
 
@@ -352,8 +360,10 @@ fileInput.onchange = async (e) => {
 // ---------- Giọng đọc ----------
 async function loadVoices() {
   try {
-    const res = await fetch('/voices');
+    const paidUrl = readerEngineMode() === 'paid' ? paidVoicesUrl() : null;
+    const res = await fetch(paidUrl || '/voices');
     const voices = await res.json();
+    if (!Array.isArray(voices)) throw new Error('Invalid voice list');
     const lang = langEl.value;
     const match = voices.filter(v => v.Locale && v.Locale.toLowerCase().startsWith(lang.toLowerCase()));
     voiceEl.innerHTML = '';
@@ -369,6 +379,24 @@ async function loadVoices() {
   }
 }
 langEl.addEventListener('change', loadVoices);
+
+// Engine reader: chỉ hiện lựa chọn trả phí khi API key hợp lệ
+try { readerEngineSelect.value = localStorage.getItem('readerEngineMode') === 'paid' ? 'paid' : 'free'; } catch {}
+readerEngineSelect.addEventListener('change', () => {
+  try { localStorage.setItem('readerEngineMode', readerEngineSelect.value); } catch {}
+  loadVoices();
+});
+function updateReaderEngineControl() {
+  const hasPaid = Boolean(getPaidConfig());
+  readerEngineControl.hidden = !hasPaid;
+  if (!hasPaid && readerEngineSelect.value === 'paid') {
+    readerEngineSelect.value = 'free';
+    try { localStorage.setItem('readerEngineMode', 'free'); } catch {}
+  }
+  loadVoices();
+}
+document.addEventListener('paidconfigchange', updateReaderEngineControl);
+updateReaderEngineControl();
 
 function onPlaybackEnded() {
   setPlayIcon(false);
@@ -518,6 +546,8 @@ function storeGeneratedAudio(blob, config, text) {
 
 // Tạo trước audio cho file tiếp theo trong lúc đang phát
 function prefetchNext() {
+  // API trả phí tính tiền theo request — không prefetch để tránh tốn kém
+  if (readerEngineMode() === 'paid') return;
   const next = currentFile + 1;
   if (next < 0 || next >= files.length) return;
   const f = files[next];
@@ -584,6 +614,8 @@ async function downloadAudio() {
     if (!blob) {
       if (readerEngine === 'local') {
         blob = await createLocalMp3(text);
+      } else if (readerEngineMode() === 'paid') {
+        blob = await synthesizePaid(text, { lang: langEl.value, voice: voiceEl.value || '' });
       } else {
         blob = await fetchTtsAudio({
           text,
@@ -927,7 +959,8 @@ async function play() {
       rate: '+0%',
       volume: '+0%',
     };
-    if (progressivePlaybackSupported()) {
+    const paid = readerEngineMode() === 'paid' ? getPaidConfig() : null;
+    if (!paid && progressivePlaybackSupported()) {
       try {
         await playProgressively(text, requestBody, config);
         return;
@@ -937,7 +970,9 @@ async function play() {
       }
     }
 
-    const blob = await fetchTtsAudio(requestBody, 3);
+    const blob = paid
+      ? await synthesizePaid(text, { lang: langEl.value, voice: voiceEl.value || '' })
+      : await fetchTtsAudio(requestBody, 3);
     storeGeneratedAudio(blob, config, text);
     if (currentFile >= 0 && files[currentFile]) {
       const file = files[currentFile];

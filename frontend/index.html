@@ -23,14 +23,31 @@
       <option value="en">English</option>
     </select>
   </div>
+  <div class="paid-config">
+    <label class="paid-provider"><span data-i18n="ui.paidProvider">API trả phí</span>
+      <select id="paidProvider">
+        <option value="azure">Azure Speech</option>
+        <option value="google">Google Cloud</option>
+      </select>
+    </label>
+    <input id="paidApiKey" type="password" data-i18n-ph="ui.paidApiKeyPh" placeholder="API key (tùy chọn)" autocomplete="off" spellcheck="false">
+    <input id="paidRegion" data-i18n-ph="ui.paidRegionPh" placeholder="Region, vd: southeastasia" autocomplete="off" spellcheck="false">
+  </div>
+  <p class="hint paid-config-hint" data-i18n="ui.paidConfigHint">Tùy chọn — chỉ dùng khi bạn có API key Azure/Google trả phí; để trống vẫn dùng giọng miễn phí (Edge/Google).</p>
   <nav class="tool-tabs" role="tablist" aria-label="Công cụ">
-    <button id="readerTab" class="tool-tab active" type="button" role="tab" aria-selected="true" aria-controls="readerPanel" data-i18n="ui.readerTab">Đọc văn bản</button>
-    <button id="batchTab" class="tool-tab" type="button" role="tab" aria-selected="false" aria-controls="batchPanel" tabindex="-1" data-i18n="ui.batchTab">Chuyển đổi hàng loạt</button>
+    <button id="readerTab" class="tool-tab active" type="button" role="tab" aria-selected="true" aria-controls="readerPanel"><span class="tab-icon" aria-hidden="true">🎧</span><span data-i18n="ui.readerTab">Đọc văn bản</span></button>
+    <button id="batchTab" class="tool-tab" type="button" role="tab" aria-selected="false" aria-controls="batchPanel" tabindex="-1"><span class="tab-icon" aria-hidden="true">📦</span><span data-i18n="ui.batchTab">Chuyển đổi hàng loạt</span></button>
   </nav>
   <section id="readerPanel" class="tool-panel" role="tabpanel" aria-labelledby="readerTab">
   <div id="fileList"></div>
 
   <div class="controls">
+    <label id="readerEngineControl" hidden><span data-i18n="ui.engine">Bộ máy</span>
+      <select id="readerEngine">
+        <option value="free" data-i18n="ui.engineFree">Miễn phí (Edge)</option>
+        <option value="paid" data-i18n="ui.enginePaid">Trả phí (API key)</option>
+      </select>
+    </label>
     <label><span data-i18n="ui.lang">Ngôn ngữ</span>
       <select id="lang">
         <option value="vi">Tiếng Việt</option>
@@ -86,9 +103,6 @@
 
 <section id="batchPanel" class="tool-panel batch-panel" role="tabpanel" aria-labelledby="batchTab" hidden>
   <div class="batch-modal-content">
-    <div class="batch-modal-header">
-      <h2 id="batchTitle" data-i18n="ui.batchTitle">Chuyển đổi hàng loạt sang MP3</h2>
-    </div>
     <p class="hint" data-i18n="ui.batchIntro">Tạo lần lượt MP3 cho các tệp đã chọn và lưu trực tiếp vào thư mục trên máy bạn.</p>
     <div class="batch-conversion-options">
       <label class="batch-engine-row">
@@ -96,6 +110,7 @@
         <select id="batchEngine">
           <option value="local" data-i18n="ui.batchLocalEngine">Trên thiết bị (riêng tư - chậm)</option>
           <option value="server" data-i18n="ui.batchServerEngine">Microsoft Edge TTS qua server</option>
+          <option value="paid" data-i18n="ui.batchPaidEngine">Trả phí qua API key (Azure/Google)</option>
         </select>
       </label>
       <label class="batch-language-row">

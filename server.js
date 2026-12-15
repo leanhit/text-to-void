@@ -197,6 +197,92 @@ async function synthGoogle(text, lang = 'vi', isAlive = () => true) {
   return Buffer.concat(parts);
 }
 
+// ===== Paid TTS (BYOK): user tự trả phí Azure/Google, server chỉ proxy =====
+
+function escapeXml(s) {
+  return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&apos;');
+}
+
+function edgePercentToFactor(value, fallback = 1) {
+  const m = /^([+-]?\d+(?:\.\d+)?)%$/.exec(String(value ?? ''));
+  if (!m) return fallback;
+  const f = 1 + parseFloat(m[1]) / 100;
+  return Number.isFinite(f) && f > 0 ? f : fallback;
+}
+
+async function synthAzurePaidChunk(text, { apiKey, region, voice, lang, prosody }) {
+  const locale = lang || 'vi-VN';
+  const ssml = `<speak version='1.0' xml:lang='${escapeXml(locale)}'>`
+    + `<voice xml:lang='${escapeXml(locale)}' name='${escapeXml(voice || 'vi-VN-HoaiMyNeural')}'>`
+    + `<prosody rate='${prosody.rate}' pitch='${prosody.pitch}' volume='${prosody.volume}'>`
+    + escapeXml(text) + '</prosody></voice></speak>';
+  const r = await fetch(`https://${region}.tts.speech.microsoft.com/cognitiveservices/v1`, {
+    method: 'POST',
+    headers: {
+      'Ocp-Apim-Subscription-Key': apiKey,
+      'Content-Type': 'application/ssml+xml',
+      'X-Microsoft-OutputFormat': 'audio-24khz-48kbitrate-mono-mp3',
+      'User-Agent': 'text-to-void',
+    },
+    body: ssml,
+  });
+  if (!r.ok) throw new Error('Azure TTS HTTP ' + r.status + ': ' + (await r.text()).slice(0, 200));
+  return Buffer.from(await r.arrayBuffer());
+}
+
+async function synthAzurePaid(text, opts, isAlive = () => true) {
+  const parts = [];
+  for (const c of splitText(text, 2000)) {
+    if (!isAlive()) throw new Error('TTS cancelled');
+    parts.push(await synthAzurePaidChunk(c, opts));
+  }
+  if (!isAlive()) throw new Error('TTS cancelled');
+  return Buffer.concat(parts);
+}
+
+function googleVoiceName(voice, lang) {
+  if (voice && /Neural2|Standard|Wavenet|Chirp3/i.test(voice)) return voice;
+  const l = (lang || 'vi').toLowerCase();
+  if (l.startsWith('vi')) {
+    return /nam|male/i.test(voice || '') ? 'vi-VN-Neural2-D' : 'vi-VN-Neural2-A';
+  }
+  return '';
+}
+
+async function synthGooglePaidChunk(text, { apiKey, lang, voice, rate, volume }) {
+  const speakingRate = Math.min(4, Math.max(0.25, edgePercentToFactor(rate)));
+  const factor = edgePercentToFactor(volume);
+  const volumeGainDb = Math.min(16, Math.max(-96, Math.round(20 * Math.log10(factor) * 10) / 10));
+  const voiceBody = { languageCode: lang || 'vi' };
+  const name = googleVoiceName(voice, lang);
+  if (name) voiceBody.name = name;
+  const r = await fetch('https://texttospeech.googleapis.com/v1/text:synthesize?key=' + encodeURIComponent(apiKey), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      input: { text },
+      voice: voiceBody,
+      audioConfig: { audioEncoding: 'MP3', speakingRate, volumeGainDb },
+    }),
+  });
+  if (!r.ok) throw new Error('Google paid TTS HTTP ' + r.status + ': ' + (await r.text()).slice(0, 200));
+  const data = await r.json();
+  if (!data.audioContent) throw new Error('Google paid TTS returned no audio');
+  return Buffer.from(data.audioContent, 'base64');
+}
+
+async function synthGooglePaid(text, opts, isAlive = () => true) {
+  const parts = [];
+  for (const c of splitText(text, 1500)) {
+    if (!isAlive()) throw new Error('TTS cancelled');
+    parts.push(await synthGooglePaidChunk(c, opts));
+    await new Promise(r2 => setTimeout(r2, 80));
+  }
+  if (!isAlive()) throw new Error('TTS cancelled');
+  return Buffer.concat(parts);
+}
+
 async function resolveVoice(voice, lang) {
   if (voice) return voice;
   try {
@@ -477,6 +563,131 @@ const server = http.createServer(async (req, res) => {
         console.log('TTS error:', e.message);
         res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
         res.end('TTS error: ' + e.message);
+      }
+    });
+    return;
+  }
+
+  if (req.method === 'GET' && url.pathname === '/voices-paid') {
+    const provider = url.searchParams.get('provider');
+    const apiKey = (url.searchParams.get('apiKey') || '').trim();
+    const region = (url.searchParams.get('region') || 'southeastasia').trim();
+    const safeRegion = /^[a-z0-9-]{1,50}$/.test(region) ? region : 'southeastasia';
+    if ((provider !== 'azure' && provider !== 'google') || !apiKey || apiKey.length > 500) {
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'invalid provider or api key' }));
+      return;
+    }
+    try {
+      let voices;
+      if (provider === 'azure') {
+        const r = await fetch(`https://${safeRegion}.tts.speech.microsoft.com/cognitiveservices/voices/list`, {
+          headers: { 'Ocp-Apim-Subscription-Key': apiKey },
+        });
+        if (!r.ok) throw new Error('Azure voices HTTP ' + r.status);
+        const list = await r.json();
+        voices = (Array.isArray(list) ? list : []).map(v => ({
+          ShortName: v.ShortName || v.Name,
+          Locale: v.Locale || '',
+          Gender: v.Gender === 'Male' ? 'Male' : 'Female',
+          FriendlyName: v.DisplayName || v.LocalName || v.ShortName || '',
+        })).filter(v => v.ShortName);
+      } else {
+        const r = await fetch('https://texttospeech.googleapis.com/v1/voices?key=' + encodeURIComponent(apiKey));
+        if (!r.ok) throw new Error('Google voices HTTP ' + r.status);
+        const data = await r.json();
+        voices = (data.voices || []).map(v => ({
+          ShortName: v.name,
+          Locale: (v.languageCodes && v.languageCodes[0]) || '',
+          Gender: v.ssmlGender === 'MALE' ? 'Male' : 'Female',
+          FriendlyName: v.name,
+        })).filter(v => v.ShortName);
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify(voices));
+    } catch (e) {
+      res.writeHead(502, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: e.message }));
+    }
+    return;
+  }
+
+  if (req.method === 'POST' && url.pathname === '/tts-paid') {
+    const contentLength = Number(req.headers['content-length']);
+    if (contentLength > MAX_BODY_BYTES) {
+      res.writeHead(413, { Connection: 'close' }); res.end('body too large'); return;
+    }
+    const bodyChunks = [];
+    let bodyBytes = 0;
+    let bodyTooLarge = false;
+    req.on('data', c => {
+      if (bodyTooLarge) return;
+      bodyBytes += c.length;
+      if (bodyBytes > MAX_BODY_BYTES) {
+        bodyTooLarge = true;
+        res.writeHead(413, { Connection: 'close' }); res.end('body too large');
+        return;
+      }
+      bodyChunks.push(c);
+    });
+    req.on('end', async () => {
+      if (bodyTooLarge) return;
+      try {
+        const body = Buffer.concat(bodyChunks).toString('utf8');
+        const { provider, apiKey, region, text, voice, lang, rate, pitch, volume } = JSON.parse(body || '{}');
+        if (!text || !text.trim()) {
+          res.writeHead(400); res.end('missing text'); return;
+        }
+        if (text.length > MAX_TTS_TEXT_LENGTH) {
+          res.writeHead(400); res.end('text too long'); return;
+        }
+        if (provider !== 'azure' && provider !== 'google') {
+          res.writeHead(400); res.end('invalid provider'); return;
+        }
+        if (typeof apiKey !== 'string' || !apiKey.trim() || apiKey.length > 500) {
+          res.writeHead(400); res.end('missing api key'); return;
+        }
+        const safeRegion = typeof region === 'string' && /^[a-z0-9-]{1,50}$/.test(region) ? region : 'southeastasia';
+        await acquireTtsSlot(res);
+        try {
+          const prosody = {
+            rate: rate !== undefined ? String(rate) : '+0%',
+            pitch: pitch !== undefined ? String(pitch) : '+0Hz',
+            volume: volume !== undefined ? String(volume) : '+0%',
+          };
+          const opts = { apiKey: apiKey.trim(), region: safeRegion, voice, lang, rate, volume };
+          console.log('Paid TTS request:', provider, '|', text.length, 'chars | voice:', voice, '| lang:', lang);
+          const audio = provider === 'azure'
+            ? await synthAzurePaid(text, { ...opts, prosody }, () => !res.destroyed)
+            : await synthGooglePaid(text, opts, () => !res.destroyed);
+          if (res.destroyed) return;
+          console.log('Paid TTS done:', audio.length, 'bytes, provider:', provider);
+          res.writeHead(200, {
+            'Content-Type': 'audio/mpeg',
+            'Content-Length': audio.length,
+            'Access-Control-Allow-Origin': '*',
+          });
+          res.end(audio);
+        } finally {
+          releaseTtsSlot();
+        }
+      } catch (e) {
+        if (e.message === 'TTS cancelled') return;
+        if (e.message === 'TTS busy' && !res.headersSent) {
+          res.writeHead(503, {
+            'Content-Type': 'text/plain; charset=utf-8',
+            'Retry-After': TTS_BUSY_RETRY_AFTER,
+          });
+          res.end('TTS busy, try again later');
+          return;
+        }
+        console.log('Paid TTS error:', e.message);
+        if (!res.headersSent) {
+          res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end('TTS error: ' + e.message);
+        } else if (!res.destroyed) {
+          res.destroy(e);
+        }
       }
     });
     return;

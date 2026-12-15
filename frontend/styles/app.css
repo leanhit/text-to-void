@@ -9,8 +9,21 @@
   .header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; gap: 12px; }
   .header h1 { margin-bottom: 0; font-size: 1.5rem; color: #89b4fa; }
   .header select { padding: 6px 10px; font-size: 13px; }
+  .paid-config { display: flex; gap: 8px; align-items: center; margin-bottom: 14px; flex-wrap: wrap; }
+  .paid-config .paid-provider { flex-direction: row; align-items: center; gap: 6px; }
+  .paid-config select { padding: 6px 10px; font-size: 13px; }
+  .paid-config input {
+    padding: 6px 10px; font-size: 13px;
+    background: #313244; color: #cdd6f4;
+    border: 1px solid #45475a; border-radius: 8px;
+  }
+  .paid-config input:focus { outline: none; border-color: #89b4fa; }
+  #paidApiKey { width: 220px; }
+  #paidRegion { width: 160px; }
+  .paid-config-hint { margin: -6px 0 14px; }
   .tool-tabs { display: flex; gap: 8px; margin-bottom: 20px; border-bottom: 1px solid #45475a; }
-  .tool-tab { border: 0; border-radius: 8px 8px 0 0; color: #a6adc8; background: transparent; }
+  .tool-tab { border: 0; border-radius: 8px 8px 0 0; color: #a6adc8; background: transparent; display: inline-flex; align-items: center; gap: 6px; }
+  .tool-tab .tab-icon { font-size: 15px; line-height: 1; }
   .tool-tab.active { color: #89b4fa; background: #313244; box-shadow: inset 0 -2px #89b4fa; }
   .tool-panel[hidden] { display: none; }
   textarea {
@@ -37,6 +50,7 @@
   button.nav { padding: 8px 12px; }
   button:disabled { opacity: .5; cursor: not-allowed; }
   label { font-size: 13px; color: #a6adc8; display: flex; flex-direction: column; gap: 4px; }
+  label[hidden] { display: none; }
   input[type=range] { width: 110px; }
   .hint { font-size: 12px; color: #6c7086; margin-top: 8px; }
   #status { font-size: 13px; color: #a6adc8; }
@@ -75,20 +89,15 @@
 
   .batch-panel { margin-top: 8px; }
   .batch-modal-content {
-    padding: 20px;
+    padding: 0;
     color: #cdd6f4;
-    background: #181825;
-    border: 1px solid #45475a;
-    border-radius: 12px;
   }
-  .batch-modal-header, .batch-folder-row, .batch-actions {
+  .batch-folder-row, .batch-actions {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 12px;
   }
-  .batch-modal-header { margin-bottom: 12px; }
-  .batch-modal-header h2 { font-size: 1.15rem; color: #89b4fa; }
   .batch-conversion-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 16px; }
   .batch-language-row, .batch-voice-row, .batch-engine-row { min-width: 0; }
   .batch-voice-row[hidden] { display: none; }
@@ -131,7 +140,6 @@
   .batch-status { min-height: 1.4em; margin: 8px 0; font-size: 13px; color: #a6adc8; }
   .batch-actions { justify-content: flex-end; margin-top: 12px; flex-wrap: wrap; }
   @media (max-width: 480px) {
-    .batch-modal-content { padding: 16px; }
     .batch-conversion-options { grid-template-columns: 1fr; }
     .batch-engine-row { grid-column: auto; }
     .batch-group-options { align-items: stretch; }
